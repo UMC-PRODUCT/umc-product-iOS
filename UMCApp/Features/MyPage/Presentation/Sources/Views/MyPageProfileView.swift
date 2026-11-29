@@ -8,6 +8,7 @@
 import AuthDomain
 import BusinessCardDomain
 import CoreDI
+import CoreRouting
 import CoreDomain
 import CoreUIComponents
 import MyPageDomain
@@ -31,6 +32,7 @@ public struct MyPageProfileView: View {
     @Environment(\.di) private var di
     @Environment(ErrorHandler.self) private var errorHandler
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDetailRoot) private var closeDetailRoot
     @State private var showAddActivityLogAlert: Bool = false
     @State private var challengerCode: String = ""
     @State private var alertPrompt: AlertPrompt?
@@ -187,7 +189,7 @@ public struct MyPageProfileView: View {
         Task {
             do {
                 try await viewModel.submitProfileUpdate()
-                dismiss()
+                closeDetailRoot(or: dismiss)
             } catch {
                 errorHandler.handle(
                     error,

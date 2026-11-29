@@ -191,3 +191,12 @@ public struct EditorSubCategorySelection: Equatable {
     }
 }
 
+
+/// 서버 환경에서 확장된 챌린저 공지 작성 정책을 사용할 수 있는지 조회합니다.
+public struct NoticeEditorPolicyAvailability {
+    public let isExpandedWritePolicyEnabled: @MainActor () async -> Bool
+
+    public init(isExpandedWritePolicyEnabled: @escaping @MainActor () async -> Bool) {
+        self.isExpandedWritePolicyEnabled = isExpandedWritePolicyEnabled
+    }
+}

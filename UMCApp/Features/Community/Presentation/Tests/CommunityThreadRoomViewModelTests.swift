@@ -61,6 +61,8 @@ private final class StubRoomUseCase: CommunityThreadRoomUseCaseProtocol {
     var pages: [String?: ThreadMessagePage] = [:]
     var sendError: Error?
     var loadThreadError: Error?
+    var gatesNextThread = false
+    var loadThreadGate: CheckedContinuation<Void, Never>?
     var loadMessagesError: Error?
     var loadMessagesGate: CheckedContinuation<Void, Never>?
     var gatesMessages = false
@@ -72,6 +74,8 @@ private final class StubRoomUseCase: CommunityThreadRoomUseCaseProtocol {
     var uploadError: Error?
     /// 구독하자마자 흘려보낼 신호. 다 흘리면 스트림이 끝나 `observeRealtime()` 이 반환한다.
     var pendingSignals: [CommunityRealtimeSignal] = []
+    var keepsRealtimeOpen = false
+    var signalContinuation: AsyncStream<CommunityRealtimeSignal>.Continuation?
 
     private(set) var sentContents: [String] = []
     private(set) var sentClientMessageIds: [String] = []
@@ -89,8 +93,14 @@ private final class StubRoomUseCase: CommunityThreadRoomUseCaseProtocol {
 
     func loadThread(threadId: String) async throws -> CommunityThread {
         loadThreadCount += 1
-        if let loadThreadError { throw loadThreadError }
-        return thread
+        let error = loadThreadError
+        let snapshot = thread
+        if gatesNextThread {
+            gatesNextThread = false
+            await withCheckedContinuation { loadThreadGate = $0 }
+        }
+        if let error { throw error }
+        return snapshot
     }
 
     func loadMessages(threadId: String, before: String?) async throws -> ThreadMessagePage {
@@ -184,7 +194,11 @@ private final class StubRoomUseCase: CommunityThreadRoomUseCaseProtocol {
         let signals = pendingSignals
         return AsyncStream { continuation in
             signals.forEach { continuation.yield($0) }
-            continuation.finish()
+            if keepsRealtimeOpen {
+                signalContinuation = continuation
+            } else {
+                continuation.finish()
+            }
         }
     }
 }
@@ -2161,6 +2175,35 @@ struct CommunityThreadRoomViewModelTests {
         #expect(viewModel.header.value?.memberCount == "2")
     }
 
+    @Test("재조회 중 도착한 참여 변경은 다음 폴링 없이 다시 확인한다",
+          .timeLimit(.minutes(1)), arguments: [false, true])
+    func rechecksMembershipAfterOverlappingEvents(isKicked: Bool) async {
+        let useCase = StubRoomUseCase()
+        let viewModel = makeViewModel(useCase)
+        await viewModel.load()
+        useCase.gatesNextThread = true
+
+        viewModel.apply(.memberKicked(threadId: "1", memberId: "7", memberCount: "3"))
+        await waitUntil { useCase.loadThreadGate != nil }
+        if isKicked {
+            useCase.loadThreadError = AppError.network(.requestFailed(statusCode: 403, data: nil))
+            viewModel.apply(.memberKicked(threadId: "1", memberId: "9", memberCount: "2"))
+        } else {
+            useCase.thread = makeThread(isJoined: false, memberCount: "2")
+            viewModel.apply(.memberLeft(threadId: "1", memberId: "9", memberCount: "2"))
+        }
+        // 첫 응답을 보류한 채 두 번째 이벤트의 검사 태스크를 실행시킨다.
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(useCase.loadThreadCount == 2)
+        useCase.loadThreadGate?.resume()
+        useCase.loadThreadGate = nil
+
+        await waitUntil { !viewModel.canWrite }
+        #expect(useCase.loadThreadCount == 3)
+        #expect(viewModel.isKicked == isKicked)
+        #expect((viewModel.ejectionNotice != nil) == isKicked)
+    }
+
     @Test("남이 나가면 멤버 수만 줄고 방에는 그대로 남는다")
     func staysWhenSomeoneElseLeaves() async {
         let useCase = StubRoomUseCase()
@@ -2342,6 +2385,126 @@ struct CommunityThreadRoomViewModelTests {
         await viewModel.observeRealtime()
 
         #expect(viewModel.ejectionNotice != nil)
+    }
+
+    @Test("연결된 방에서도 누락된 메시지 변경과 스레드 상태를 최신 페이지로 복구한다",
+          .timeLimit(.minutes(1)))
+    func reconcilesWhileRealtimeRemainsConnected() async {
+        let useCase = StubRoomUseCase()
+        useCase.keepsRealtimeOpen = true
+        let original = makeMessage(id: "10", createdAt: 10)
+        let removed = makeMessage(id: "11", createdAt: 11)
+        useCase.pages[nil] = ThreadMessagePage(
+            messages: [removed, original], hasMore: false, nextBefore: nil
+        )
+        let viewModel = makeViewModel(useCase)
+        await viewModel.load()
+        let realtime = Task { await viewModel.observeRealtime() }
+        defer { realtime.cancel() }
+        await waitUntil { useCase.signalContinuation != nil }
+
+        let latest = makeMessage(id: "13", createdAt: 13)
+        useCase.signalContinuation?.yield(.event(.messageCreated(
+            threadId: "1", message: latest, clientMessageId: nil
+        )))
+        await waitUntil { viewModel.messages.last?.id == latest.id }
+        var edited = original
+        edited.content = "다른 기기에서 수정"
+        edited.editedAt = Date(timeIntervalSince1970: 40)
+        edited.reactions = [ThreadMessageReaction(emoji: "👍", count: "1", reactedByMe: false)]
+        var tombstone = removed
+        tombstone.deletedAt = Date(timeIntervalSince1970: 41)
+        let missed = makeMessage(id: "12", createdAt: 12)
+        useCase.pages[nil] = ThreadMessagePage(
+            messages: [latest, missed, tombstone, edited], hasMore: false, nextBefore: nil
+        )
+        useCase.thread = makeThread(isJoined: false, memberCount: "4")
+        useCase.thread.title = "변경된 스레드"
+
+        let reconciliation = Task {
+            await viewModel.reconcileVisibleRoom(every: .milliseconds(20))
+        }
+        #expect(useCase.messageLoadCount == 1)
+        await waitUntil { viewModel.messages.count == 4 }
+        reconciliation.cancel()
+        await reconciliation.value
+
+        #expect(viewModel.messages.map(\.id) == ["10", "11", "12", "13"])
+        #expect(viewModel.messages.first == edited)
+        #expect(viewModel.messages[1].isDeleted)
+        #expect(viewModel.header.value?.title == "변경된 스레드")
+        #expect(viewModel.header.value?.memberCount == "4")
+        #expect(!viewModel.canWrite)
+        #expect(viewModel.ejectionNotice == nil)
+        #expect(useCase.sentContents.isEmpty)
+
+        viewModel.apply(.messageCreated(threadId: "1", message: missed, clientMessageId: nil))
+        viewModel.apply(.messageCreated(threadId: "1", message: original, clientMessageId: nil))
+        #expect(viewModel.messages.map(\.id) == ["10", "11", "12", "13"])
+        #expect(viewModel.messages.first == edited)
+    }
+
+    @Test("화면 이탈은 대기 중인 최신 조회를 버리고 중복 요청을 보내지 않는다",
+          .timeLimit(.minutes(1)))
+    func reconciliationDeduplicatesAndDiscardsCancelledResponses() async {
+        let useCase = StubRoomUseCase()
+        let viewModel = makeViewModel(useCase)
+        await viewModel.load()
+        useCase.gatesMessages = true
+        useCase.pages[nil] = ThreadMessagePage(
+            messages: [makeMessage(id: "10")], hasMore: false, nextBefore: nil
+        )
+        let reconciliation = Task {
+            await viewModel.reconcileVisibleRoom(every: .milliseconds(20))
+        }
+        await waitUntil { useCase.loadMessagesGate != nil }
+        await viewModel.backfill()
+        #expect(useCase.messageLoadCount == 2)
+        #expect(useCase.loadThreadCount == 2)
+
+        reconciliation.cancel()
+        useCase.loadMessagesGate?.resume()
+        useCase.loadMessagesGate = nil
+        await reconciliation.value
+        #expect(viewModel.messages.isEmpty)
+        #expect(useCase.messageLoadCount == 2)
+    }
+
+    @Test("화면 조회가 최신 이벤트를 덮어쓰지 않는다", .timeLimit(.minutes(1)))
+    func preservesRealtimeChangesDuringReconciliation() async {
+        let useCase = StubRoomUseCase()
+        let original = makeMessage(id: "10")
+        useCase.pages[nil] = ThreadMessagePage(
+            messages: [original], hasMore: false, nextBefore: nil
+        )
+        let viewModel = makeViewModel(useCase)
+        await viewModel.load()
+        useCase.gatesMessages = true
+        let reconciliation = Task { await viewModel.backfill() }
+        await waitUntil { useCase.loadMessagesGate != nil }
+
+        var edited = original
+        edited.content = "조회 중 수신"
+        viewModel.apply(.messageUpdated(threadId: "1", message: edited))
+        useCase.loadMessagesGate?.resume()
+        useCase.loadMessagesGate = nil
+        await reconciliation.value
+        #expect(viewModel.messages.first?.content == "조회 중 수신")
+    }
+
+    @Test("최신 조회의 강퇴·삭제만 참여 종료로 처리한다", arguments: [403, 404, 410, 503])
+    func reconciliationHandlesMembershipStatus(status: Int) async {
+        let useCase = StubRoomUseCase()
+        let viewModel = makeViewModel(useCase)
+        await viewModel.load()
+        useCase.loadThreadError = AppError.network(.requestFailed(statusCode: status, data: nil))
+
+        await viewModel.backfill()
+
+        #expect(viewModel.canWrite == (status == 503))
+        #expect((viewModel.ejectionNotice != nil) == (status != 503))
+        #expect(viewModel.isKicked == (status == 403))
+        #expect(useCase.sentContents.isEmpty)
     }
 
     // MARK: - Ownership

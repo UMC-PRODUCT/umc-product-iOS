@@ -37,30 +37,57 @@ private struct DetailAuthorization: AuthorizationUseCaseProtocol {
     }
 }
 
+private actor DeferredDetailAuthorization: AuthorizationUseCaseProtocol {
+    var continuation: CheckedContinuation<ResourcePermission, Never>?
+
+    func getResourcePermission(
+        resourceType: AuthorizationResourceType, resourceId: String
+    ) async throws -> ResourcePermission {
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func resolve() {
+        continuation?.resume(returning: ResourcePermission(
+            resourceType: .notice, resourceId: "1", grantedPermissions: [.check, .edit, .delete]
+        ))
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
 @MainActor
 struct NoticeDetailContractTests {
     private func makeViewModel(
         permissions: Set<AuthorizationPermissionType> = [],
         authorizationFails: Bool = false,
-        useCase: NoticeUseCaseProtocol? = nil
+        useCase: NoticeUseCaseProtocol? = nil,
+        authorization: DeferredDetailAuthorization? = nil,
+        noticeTab: String = "CHALLENGER"
     ) -> NoticeDetailViewModel {
         let container = DIContainer()
         container.register(NoticeReadRepositoryProtocol.self) { DetailReads() }
         container.register(ChallengerGenRepositoryProtocol.self) { DetailGenerationRepository() }
+        container.register(UserSessionManager.self) { UserSessionManager() }
         container.register(AuthorizationUseCaseProtocol.self) {
-            DetailAuthorization(permissions: permissions, fails: authorizationFails)
+            if let authorization { return authorization }
+            return DetailAuthorization(permissions: permissions, fails: authorizationFails)
         }
         if let useCase { container.register(NoticeUseCaseProtocol.self) { useCase } }
         return NoticeDetailViewModel(
             container: container, errorHandler: ErrorHandler(),
-            model: NoticeDetail(
-                id: "1", generation: "0", scope: .central, category: .general,
-                isMustRead: false, title: "공지", content: "본문", authorID: "1",
-                authorName: "작성자", authorImageURL: nil, createdAt: Date(), updatedAt: nil,
-                targetAudience: TargetAudience(
-                    generation: "0", scope: .central, parts: [], branches: [], schools: []
-                ), hasPermission: true, images: [], links: [], vote: nil
-            )
+            model: detail(noticeTab: noticeTab)
+        )
+    }
+
+    private func detail(noticeTab: String = "CHALLENGER") -> NoticeDetail {
+        NoticeDetail(
+            id: "1", generation: "11", scope: .campus, category: .general,
+            isMustRead: false, noticeTab: noticeTab, title: "공지", content: "본문",
+            authorID: "1", authorName: "작성자", authorImageURL: nil, createdAt: Date(),
+            updatedAt: nil,
+            targetAudience: TargetAudience(
+                generation: "11", scope: .campus, parts: [], schoolId: "99",
+                branches: [], schools: []
+            ), hasPermission: true, images: [], links: [], vote: nil
         )
     }
 
@@ -81,6 +108,26 @@ struct NoticeDetailContractTests {
         #expect(events.isEmpty)
     }
 
+    @Test func previousAccountReadReceiptCannotMarkTheNewSession() async {
+        let useCase = DelayedDetailUseCase()
+        let model = makeViewModel(useCase: useCase)
+        let first = Task { await model.markAsReadIfNeeded() }
+        while useCase.readContinuation == nil { await Task.yield() }
+
+        model.userSessionManager.reset()
+        #expect(model.visibleNoticeState.value == nil)
+        useCase.readContinuation?.resume()
+        #expect(await first.value == false)
+        #expect(!model.hasMarkedAsRead)
+
+        useCase.readContinuation = nil
+        let second = Task { await model.markAsReadIfNeeded() }
+        while useCase.readContinuation == nil { await Task.yield() }
+        useCase.readContinuation?.resume()
+        #expect(await second.value)
+        #expect(model.hasMarkedAsRead)
+    }
+
     @Test
     func failedReadAcknowledgementCanRetryWithoutEmittingSuccess() async {
         let useCase = DelayedDetailUseCase()
@@ -93,23 +140,6 @@ struct NoticeDetailContractTests {
         #expect(!model.hasMarkedAsRead)
         #expect(useCase.readCallCount == 2)
         #expect(events.isEmpty)
-    }
-
-    @Test(arguments: [0.0, 0.5, 1, 50, 100])
-    func percentageRate(_ percentage: Double) {
-        let model = makeViewModel()
-        model.readStatics = NoticeReadStatics(
-            totalCount: "200", readCount: "1", unreadCount: "199",
-            readRate: String(percentage)
-        )
-        #expect(model.readRate == percentage / 100)
-        let button = NoticeReadStatusButton(
-            confirmedCount: 1, totalCount: 200, readRate: model.readRate, action: {}
-        )
-        let text = percentage.formatted(.number.precision(.fractionLength(0...2)))
-        #expect(button.progressText.contains("(\(text)%)"))
-        model.applyOptimisticReadStatics()
-        #expect(model.readRate == 0.01)
     }
 
     @Test
@@ -125,25 +155,134 @@ struct NoticeDetailContractTests {
         #expect(!failed.canEditNotice && !failed.canDeleteNotice)
     }
 
-    @Test(arguments: ["0", "11"])
-    func centralManagementDoesNotRequireSpecificGeneration(_ generation: String) {
-        let audience = TargetAudience(
-            generation: generation, scope: .central, parts: [], branches: [], schools: []
+    @Test(arguments: [true, false])
+    func serverCheckControlsReadStatusForSameTarget(_ grantsCheck: Bool) async {
+        let useCase = DelayedDetailUseCase()
+        useCase.detail = detail()
+        let model = makeViewModel(
+            permissions: grantsCheck ? [.check] : [.read, .manage], useCase: useCase
         )
-        for role in [ManagementTeam.centralOperatingTeamMember, .centralEducationTeamMember] {
-            #expect(NoticeReadStatusPermissionEvaluator.canViewReadStatus(
-                roles: [role], userChapterId: nil, userSchoolId: nil, targetAudience: audience
-            ))
-        }
-        #expect(!NoticeReadStatusPermissionEvaluator.canViewReadStatus(
-            roles: [.challenger], userChapterId: nil, userSchoolId: nil, targetAudience: audience
-        ))
+        await model.fetchNoticeDetail()
+        #expect(!model.canViewReadStatus)
+        await model.fetchNoticePermission()
+        await model.prefetchReadStaticsIfNeeded()
+        #expect(model.canViewReadStatus == grantsCheck)
+        #expect(useCase.statisticsCalls == (grantsCheck ? 1 : 0))
+        #expect(!model.canSendReminders)
+        #expect(!model.canEditNotice && !model.canDeleteNotice)
+    }
+
+    @Test func checkCannotOpenUnreadableDetail() async {
+        let useCase = DelayedDetailUseCase()
+        let model = makeViewModel(permissions: [.check], useCase: useCase)
+        await model.fetchNoticePermission()
+        #expect(!model.canViewReadStatus)
+        await model.fetchNoticeDetail()
+        await model.prefetchReadStaticsIfNeeded()
+        #expect(model.noticeState.value == nil)
+        #expect(!model.canViewReadStatus)
+        #expect(useCase.statisticsCalls == 0)
+    }
+
+    @Test func droppedCheckClearsOnlyReadStatus() async {
+        let useCase = DelayedDetailUseCase()
+        useCase.detail = detail()
+        useCase.statisticsError = NetworkError.requestFailed(statusCode: 403, data: nil)
+        let model = makeViewModel(permissions: [.check, .edit], useCase: useCase)
+        await model.fetchNoticeDetail()
+        await model.fetchNoticePermission()
+        model.showReadStatusSheet = true
+        await model.prefetchReadStaticsIfNeeded()
+        #expect(!model.canViewReadStatus && !model.showReadStatusSheet)
+        #expect(model.readStatics == nil)
+        #expect(model.noticeState.value?.id == "1")
+        #expect(model.canEditNotice)
+    }
+
+    @Test func responseFromOldSessionCannotGrantCheckEditOrDelete() async {
+        let authorization = DeferredDetailAuthorization()
+        let useCase = DelayedDetailUseCase()
+        useCase.detail = detail()
+        let model = makeViewModel(useCase: useCase, authorization: authorization)
+        await model.fetchNoticeDetail()
+        let fetch = Task { await model.fetchNoticePermission() }
+        while await authorization.continuation == nil { await Task.yield() }
+        model.userSessionManager.reset()
+        await authorization.resolve()
+        await fetch.value
+        #expect(!model.canViewReadStatus && !model.canEditNotice && !model.canDeleteNotice)
+    }
+
+    @Test(arguments: ["CHALLENGER", "SCHOOL_CORE"])
+    func onlyChallengerNoticeCanSendReminders(_ tab: String) async {
+        let useCase = DelayedDetailUseCase()
+        useCase.detail = detail(noticeTab: tab)
+        let model = makeViewModel(permissions: [.check, .edit], useCase: useCase)
+        await model.fetchNoticeDetail()
+        await model.fetchNoticePermission()
+        await model.sendReminderToAllUnreadUsers()
+        #expect(useCase.allReminderCalls == (tab == "CHALLENGER" ? 1 : 0))
+        #expect(useCase.individualReminderCalls.isEmpty)
+        #expect(model.canViewReadStatus)
+    }
+
+    @Test func reminderDenialLeavesReadStatusAvailable() async {
+        let useCase = DelayedDetailUseCase()
+        useCase.detail = detail()
+        useCase.allReminderError = NetworkError.requestFailed(statusCode: 403, data: nil)
+        let model = makeViewModel(permissions: [.check, .edit], useCase: useCase)
+        await model.fetchNoticeDetail()
+        await model.fetchNoticePermission()
+        await model.sendReminderToAllUnreadUsers()
+        #expect(!model.canSendReminders)
+        #expect(model.canViewReadStatus)
+        #expect(useCase.individualReminderCalls.isEmpty)
+    }
+
+    @Test func emptyReminderAudienceRefreshesServerStatisticsAndLists() async {
+        let useCase = DelayedDetailUseCase()
+        useCase.detail = detail()
+        useCase.allReminderError = RepositoryError.serverError(code: "NOTICE-0015", message: nil)
+        useCase.servesEmptyStatusPages = true
+        let model = makeViewModel(permissions: [.check, .edit], useCase: useCase)
+        await model.fetchNoticeDetail()
+        await model.fetchNoticePermission()
+        await model.sendReminderToAllUnreadUsers()
+        #expect(useCase.allReminderCalls == 1)
+        #expect(useCase.individualReminderCalls.isEmpty)
+        #expect(useCase.statisticsCalls == 1)
+        #expect(useCase.statusCalls == ["READ", "UNREAD"])
+        #expect(model.readStatusState.value?.unconfirmedUsers.isEmpty == true)
+    }
+
+    @Test func dailyLimitDoesNotFallBackToIndividualReminder() async {
+        let useCase = DelayedDetailUseCase()
+        useCase.detail = detail()
+        let model = makeViewModel(permissions: [.check, .edit], useCase: useCase)
+        await model.fetchNoticeDetail()
+        await model.fetchNoticePermission()
+
+        await model.sendReminderToAllUnreadUsers()
+        #expect(model.reminderPrompt?.title == "재알림 요청 완료")
+        useCase.allReminderError = RepositoryError.serverError(code: "NOTICE-0014", message: nil)
+        await model.sendReminderToAllUnreadUsers()
+        #expect(model.reminderPrompt?.title == "전체 재알림은 오늘 이미 요청했어요")
+        #expect(useCase.individualReminderCalls.isEmpty)
+        await model.sendReminder(targetIds: ["2"])
+        #expect(useCase.individualReminderCalls == [["2"]])
+        useCase.allReminderError = nil
+        await model.sendReminderToAllUnreadUsers()
+        #expect(useCase.allReminderCalls == 3)
+        #expect(model.reminderPrompt?.title == "재알림 요청 완료")
     }
 
     @Test
     func bothTabsCanPaginateWithReversedResponses() async {
         let useCase = DelayedDetailUseCase()
-        let model = makeViewModel(useCase: useCase)
+        useCase.detail = detail()
+        let model = makeViewModel(permissions: [.check], useCase: useCase)
+        await model.fetchNoticeDetail()
+        await model.fetchNoticePermission()
         let user = ReadStatusUser(
             id: "1", name: "이름", nickName: "별명", part: "IOS", branch: "", campus: "",
             profileImageURL: nil, isRead: true
@@ -177,7 +316,10 @@ struct NoticeDetailContractTests {
     @Test(arguments: [false, true], [false, true])
     func delayedPageKeepsItsTabAndIgnoresRefresh(_ reset: Bool, _ reverse: Bool) async {
         let useCase = DelayedDetailUseCase()
-        let model = makeViewModel(useCase: useCase)
+        useCase.detail = detail()
+        let model = makeViewModel(permissions: [.check], useCase: useCase)
+        await model.fetchNoticeDetail()
+        await model.fetchNoticePermission()
         let user = ReadStatusUser(
             id: "1", name: "이름", nickName: "별명", part: "IOS", branch: "", campus: "",
             profileImageURL: nil, isRead: true
@@ -194,14 +336,17 @@ struct NoticeDetailContractTests {
         let task = Task { await model.loadMoreReadStatusIfNeeded(currentItem: user) }
         while useCase.continuation == nil { await Task.yield() }
         model.switchReadTab(to: reverse ? .confirmed : .unconfirmed)
-        if reset { model.resetReadStatusPagination() }
+        if reset {
+            useCase.servesEmptyStatusPages = true
+            await model.fetchReadStatus()
+        }
         useCase.continuation?.resume(returning: NoticeReadStatusPage(
             users: [user], nextCursor: "2", hasNext: true
         ))
         await task.value
         let status = model.readStatusState.value
         #expect((reverse ? status?.unconfirmedUsers : status?.confirmedUsers)?.count
-            == (reset ? 1 : 2))
+            == (reset ? 0 : 2))
         #expect((reverse ? status?.confirmedUsers : status?.unconfirmedUsers)?.isEmpty == true)
         #expect(model.readNextCursor == (reset ? nil : (reverse ? 1 : 2)))
         #expect(model.unreadNextCursor == (reset ? nil : (reverse ? 2 : 99)))
@@ -212,6 +357,14 @@ private final class DelayedDetailUseCase: NoticeUseCaseProtocol {
     var readContinuation: CheckedContinuation<Void, Never>?
     var readCallCount = 0
     var readFails = false
+    var detail: NoticeDetail?
+    var statisticsCalls = 0
+    var statisticsError: Error?
+    var allReminderCalls = 0
+    var allReminderError: Error?
+    var individualReminderCalls: [[String]] = []
+    var servesEmptyStatusPages = false
+    var statusCalls: [String] = []
     var continuations: [String: CheckedContinuation<NoticeReadStatusPage, Never>] = [:]
     var continuation: CheckedContinuation<NoticeReadStatusPage, Never>? {
         continuations.values.first
@@ -265,8 +418,13 @@ private final class DelayedDetailUseCase: NoticeUseCaseProtocol {
         fatalError("Unexpected call")
     }
 
+    func sendReminderToAllUnread(noticeId: String) async throws {
+        allReminderCalls += 1
+        if let allReminderError { throw allReminderError }
+    }
+
     func sendReminder(noticeId: String, targetIds: [String]) async throws {
-        fatalError("Unexpected call")
+        individualReminderCalls.append(targetIds)
     }
 
     func updateNotice(
@@ -296,11 +454,14 @@ private final class DelayedDetailUseCase: NoticeUseCaseProtocol {
     }
 
     func getDetailNotice(noticeId: String) async throws -> NoticeDetail {
-        fatalError("Unexpected call")
+        guard let detail else { throw NetworkError.requestFailed(statusCode: 403, data: nil) }
+        return detail
     }
 
     func getReadStatics(noticeId: String) async throws -> NoticeReadStatics {
-        fatalError("Unexpected call")
+        statisticsCalls += 1
+        if let statisticsError { throw statisticsError }
+        return NoticeReadStatics(totalCount: "0", readCount: "0", unreadCount: "0", readRate: "0")
     }
 
     func getReadStatusList(
@@ -310,7 +471,11 @@ private final class DelayedDetailUseCase: NoticeUseCaseProtocol {
         organizationIds: [String],
         status: String
     ) async throws -> NoticeReadStatusPage {
-        await withCheckedContinuation { continuations[status] = $0 }
+        statusCalls.append(status)
+        if servesEmptyStatusPages {
+            return NoticeReadStatusPage(users: [], nextCursor: "", hasNext: false)
+        }
+        return await withCheckedContinuation { continuations[status] = $0 }
     }
 
     func searchNotice(

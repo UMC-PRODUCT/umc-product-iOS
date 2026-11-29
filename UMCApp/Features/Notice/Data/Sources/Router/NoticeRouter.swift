@@ -55,6 +55,7 @@ public enum NoticeRouter: BaseTargetType {
         noticeId: String,
         body: NoticeReminderRequestDTO
     )
+    case sendReminderToAllUnread(noticeId: String)
     /// 공지사항 읽음 처리
     case readNotice(noticeId: String)
     /// 투표 응답(사용자 선택 전송)
@@ -114,6 +115,8 @@ public enum NoticeRouter: BaseTargetType {
             return "/api/v1/notices/\(noticeId)/links"
         case .addImage(let noticeId, _):
             return "/api/v1/notices/\(noticeId)/images"
+        case .sendReminderToAllUnread(let noticeId):
+            return "/api/v1/notices/\(noticeId)/reminders/all"
         case .sendReminder(let noticeId, _):
             return "/api/v1/notices/\(noticeId)/reminders"
         case .readNotice(let noticeId):
@@ -142,7 +145,8 @@ public enum NoticeRouter: BaseTargetType {
         switch self {
         case .getAllNotices, .getDetailNotice, .getNoticeReadStatusCount, .getNoticeReadStatusList, .searchNotice:
             return .get
-        case .postNotice, .addVote, .addLink, .addImage, .sendReminder, .readNotice, .submitVoteResponse:
+        case .postNotice, .addVote, .addLink, .addImage, .sendReminder,
+             .sendReminderToAllUnread, .readNotice, .submitVoteResponse:
             return .post
         case .updateVoteResponse:
             return .put
@@ -187,7 +191,7 @@ public enum NoticeRouter: BaseTargetType {
             return .requestJSONEncodable(body)
         case .sendReminder(_, let body):
             return .requestJSONEncodable(body)
-        case .readNotice:
+        case .readNotice, .sendReminderToAllUnread:
             return .requestPlain
         case .submitVoteResponse(_, let body):
             return .requestJSONEncodable(body)

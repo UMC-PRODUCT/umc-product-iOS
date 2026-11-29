@@ -195,26 +195,6 @@ private enum Fixture {
     }
     """
 
-    /// 보강용 멤버 프로필 — 주어진 `memberID` 에 대응하는 챌린저 레코드 1건과 닉네임을 담는다.
-    static func memberProfile(
-        memberID: String,
-        challengerID: String,
-        nickname: String?
-    ) -> String {
-        let nicknameField = nickname.map { "\"\($0)\"" } ?? "null"
-        return """
-        {
-          "nickname": \(nicknameField),
-          "challengerRecords": [
-            {
-              "challengerId": "\(challengerID)", "memberId": "\(memberID)",
-              "gisu": 7, "gisuId": "70"
-            }
-          ]
-        }
-        """
-    }
-
     /// 필터(memberId 일치 & challengerId 비어있지 않음) 검증을 포함한 멤버 프로필
     static let memberProfileObject = """
     {
@@ -287,34 +267,11 @@ private enum Fixture {
 
 private typealias RepositoryPair = (StudyRepository, StubNetworkRequesting)
 
-/// 스터디 그룹 조회 테스트의 기본 보강 응답 — `memberId` 마다 `C{memberId}` / `닉{memberId}`.
-///
-/// 그룹 조회는 멤버마다 프로필을 부르므로, 기본값이 없으면 그 요청들이 FIFO 큐에서 다음 페이지
-/// 응답을 먹어버린다. 챌린저 ID 해석 테스트처럼 FIFO 동작 자체를 검증할 때만 `nil` 을 넘긴다.
-private let stubMemberProfileResponder:
-    @Sendable (String) -> StubNetworkRequesting.Outcome = { memberID in
-        .success(
-            Fixture.success(
-                Fixture.memberProfile(
-                    memberID: memberID,
-                    challengerID: "C\(memberID)",
-                    nickname: "닉\(memberID)"
-                )
-            )
-        )
-    }
-
-/// 프로필 보강이 항상 실패하는 responder — 보강 실패 폴백 경로 검증용.
-private let failingMemberProfileResponder:
-    @Sendable (String) -> StubNetworkRequesting.Outcome = { _ in
-        .failure(StubNetworkRequesting.StubError.noOutcomeQueued)
-    }
-
 private func makeRepository(
     _ outcomes: [StubNetworkRequesting.Outcome],
     context: StudyContextProviding = StubStudyContext(),
     memberProfileResponder: (@Sendable (String) -> StubNetworkRequesting.Outcome)?
-        = stubMemberProfileResponder
+        = nil
 ) -> RepositoryPair {
     let stub = StubNetworkRequesting(outcomes)
     stub.memberProfileResponder = memberProfileResponder
@@ -326,7 +283,7 @@ private func makeRepository(
     _ outcome: StubNetworkRequesting.Outcome,
     context: StudyContextProviding = StubStudyContext(),
     memberProfileResponder: (@Sendable (String) -> StubNetworkRequesting.Outcome)?
-        = stubMemberProfileResponder
+        = nil
 ) -> RepositoryPair {
     makeRepository(
         [outcome],
@@ -581,101 +538,40 @@ struct StudyRepositoryGroupTests {
         #expect(info.mentors.first?.university == "한성대")
     }
 
-    // MARK: - 멤버 프로필 보강
+    @Test("새 그룹 응답은 멤버 프로필을 호출하지 않고 그룹의 챌린저 ID와 닉네임을 쓴다")
+    func readsRosterFieldsWithoutProfileRequests() async throws {
+        let newResponse = Fixture.studyGroupDetailObject
+            .replacingOccurrences(
+                of: "\"memberId\": \"10\"",
+                with: "\"memberId\": \"10\", \"challengerId\": 1010, \"nickname\": \"멘토닉\""
+            )
+        let pageJSON = Fixture.studyGroupsPage([newResponse], nextCursor: nil, hasNext: false)
+        let (sut, stub) = makeRepository([
+            .success(Fixture.success(pageJSON)),
+            .success(Fixture.success(newResponse)),
+        ])
 
-    @Test("fetchStudyGroupDetail — 멤버마다 프로필을 조회해 challengerID/nickname 을 채운다")
-    func fetchStudyGroupDetailSupplementsMembers() async throws {
-        let (sut, stub) = makeRepository(
-            .success(Fixture.success(Fixture.studyGroupDetailObject))
-        )
+        let page = try await sut.fetchStudyGroupDetailsPage(cursor: nil, size: 20)
+        let detail = try await sut.fetchStudyGroupDetail(groupId: "42")
 
-        let info = try await sut.fetchStudyGroupDetail(groupId: "42")
-
-        #expect(info.mentors.first?.challengerID == "C10")
-        #expect(info.mentors.first?.nickname == "닉10")
-        #expect(info.members.first?.challengerID == "C20")
-        #expect(info.members.first?.nickname == "닉20")
-        #expect(
-            Set(stub.memberProfilePaths) == [
-                "/api/v1/member/profile/10",
-                "/api/v1/member/profile/20"
-            ]
-        )
+        #expect(page.content.first?.mentors.first?.challengerID == "1010")
+        #expect(detail.mentors.first?.nickname == "멘토닉")
+        #expect(stub.memberProfilePaths.isEmpty)
     }
 
-    /// 같은 멤버가 여러 그룹·페이지에 등장해도 프로필은 한 번만 부른다.
-    @Test("fetchStudyGroupDetailsPage — 중복 memberId 는 프로필을 한 번만 조회한다")
-    func fetchStudyGroupDetailsPageDeduplicatesMemberProfileRequests() async throws {
-        // 같은 멤버(10/20)를 가진 그룹 2개를 한 페이지에 담는다.
-        let pageJSON = Fixture.studyGroupsPage(
-            [Fixture.studyGroupDetailObject, Fixture.studyGroupDetailObject],
-            nextCursor: nil,
-            hasNext: false
-        )
-        let (sut, stub) = makeRepository(.success(Fixture.success(pageJSON)))
+    @Test("구서버 응답은 추가 요청 없이 멘토와 스터디원 이름으로 표시한다")
+    func readsLegacyRosterWithoutProfileRequests() async throws {
+        let (sut, stub) = makeRepository(.success(Fixture.success(Fixture.studyGroupDetailObject)))
 
-        _ = try await sut.fetchStudyGroupDetailsPage(cursor: nil, size: 20)
+        let detail = try await sut.fetchStudyGroupDetail(groupId: "42")
 
-        #expect(stub.memberProfilePaths.count == 2)   // 4명이 아니라 고유 2명
+        #expect(detail.mentors.first?.memberID == "10")
+        #expect(detail.mentors.first?.challengerID == nil)
+        #expect(detail.mentors.first?.displayName == "멘토")
+        #expect(detail.members.first?.displayName == "챌린저")
+        #expect(stub.memberProfilePaths.isEmpty)
     }
 
-    /// 보강 실패가 목록 자체를 막으면 안 된다 — 그룹은 그대로 오고 두 값만 nil 로 남는다.
-    @Test("fetchStudyGroupDetail — 프로필 조회가 실패해도 그룹은 반환되고 보강만 비어 있다")
-    func fetchStudyGroupDetailSurvivesSupplementFailure() async throws {
-        let (sut, _) = makeRepository(
-            .success(Fixture.success(Fixture.studyGroupDetailObject)),
-            memberProfileResponder: failingMemberProfileResponder
-        )
-
-        let info = try await sut.fetchStudyGroupDetail(groupId: "42")
-
-        #expect(info.serverID == "42")
-        #expect(info.mentors.first?.name == "멘토")     // 그룹 응답 값은 그대로
-        #expect(info.mentors.first?.challengerID == nil)
-        #expect(info.mentors.first?.nickname == nil)
-    }
-
-    /// 일부 멤버만 실패해도 성공한 멤버의 보강은 살아 있어야 한다.
-    @Test("fetchStudyGroupDetail — 일부 멤버 프로필만 실패하면 나머지 보강은 유지된다")
-    func fetchStudyGroupDetailKeepsPartialSupplements() async throws {
-        let (sut, _) = makeRepository(
-            .success(Fixture.success(Fixture.studyGroupDetailObject)),
-            memberProfileResponder: { memberID in
-                guard memberID == "10" else {
-                    return .failure(StubNetworkRequesting.StubError.noOutcomeQueued)
-                }
-                return .success(
-                    Fixture.success(
-                        Fixture.memberProfile(
-                            memberID: "10",
-                            challengerID: "C10",
-                            nickname: "닉10"
-                        )
-                    )
-                )
-            }
-        )
-
-        let info = try await sut.fetchStudyGroupDetail(groupId: "42")
-
-        #expect(info.mentors.first?.challengerID == "C10")
-        #expect(info.members.first?.challengerID == nil)
-    }
-
-    /// `challengerId` 와 `memberId` 는 서로 다른 식별자다. 보강 실패 시 `memberId` 로 대체하면
-    /// 잘못된 대상으로 서버를 호출하게 되므로 `nil` 로 남겨야 한다.
-    @Test("fetchStudyGroupDetail — 보강 실패 시 challengerID 를 memberId 로 대체하지 않는다")
-    func fetchStudyGroupDetailDoesNotSubstituteMemberIDForChallengerID() async throws {
-        let (sut, _) = makeRepository(
-            .success(Fixture.success(Fixture.studyGroupDetailObject)),
-            memberProfileResponder: failingMemberProfileResponder
-        )
-
-        let info = try await sut.fetchStudyGroupDetail(groupId: "42")
-
-        #expect(info.mentors.first?.challengerID != "10")
-        #expect(info.members.first?.challengerID != "20")
-    }
 }
 
 // MARK: - Suite: 챌린저 ID 해석 계약

@@ -74,7 +74,7 @@ extension MyCard {
     ///
     /// `http(s)` 가 아닌 스킴은 열지 않는다. 받은 명함의 값은 상대가 넣은 것이라 다른 앱을
     /// 여는 주소가 섞여 올 수 있다.
-    private static func linkURL(_ value: String) -> URL? {
+    static func linkURL(_ value: String) -> URL? {
         let lowercased = value.lowercased()
         let candidate: String
         if Constants.webSchemes.contains(where: lowercased.hasPrefix) {

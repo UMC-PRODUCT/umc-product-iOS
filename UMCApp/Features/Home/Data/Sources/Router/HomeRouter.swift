@@ -21,6 +21,7 @@ public enum HomeRouter: BaseTargetType {
 
     /// 기수 상세 조회 (시즌 카드의 활동일 계산용 시작일 조회)
     case getGisuDetail(gisuId: String)
+    case getNotificationArchive(cursor: String?)
 
     /// FCM 설치 등록/갱신 (설치 단위 upsert)
     ///
@@ -42,6 +43,8 @@ public enum HomeRouter: BaseTargetType {
         switch self {
         case .getGisuDetail(let gisuId):
             return "/api/v1/gisu/\(gisuId)"
+        case .getNotificationArchive:
+            return "/api/v1/notifications"
         case .postFCMInstallation:
             return "/api/v1/notifications/fcm/installations"
         }
@@ -51,7 +54,7 @@ public enum HomeRouter: BaseTargetType {
 
     public var method: Moya.Method {
         switch self {
-        case .getGisuDetail:
+        case .getGisuDetail, .getNotificationArchive:
             return .get
         case .postFCMInstallation:
             return .post
@@ -64,6 +67,12 @@ public enum HomeRouter: BaseTargetType {
         switch self {
         case .getGisuDetail:
             return .requestPlain
+        case .getNotificationArchive(let cursor):
+            guard let cursor else { return .requestPlain }
+            return .requestParameters(
+                parameters: ["cursor": cursor],
+                encoding: URLEncoding.queryString
+            )
         case let .postFCMInstallation(installationId, fcmToken, platform, appVersion):
             return .requestJSONEncodable(
                 RegisterFCMTokenRequestDTO(

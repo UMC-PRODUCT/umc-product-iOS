@@ -41,6 +41,7 @@ public final class PathStore {
 
     /// 탭별 경로. 값이 없는 탭은 루트(빈 경로)로 취급한다.
     private var paths: [NavigationTab: NavigationPath] = [:]
+    private var detailRoots: [NavigationTab: AnyHashable] = [:]
 
     // MARK: - Init
 
@@ -60,16 +61,42 @@ public final class PathStore {
     ///
     /// 어떤 `Hashable` 타입이든 받으므로 Feature는 자기 목적지 타입만 알면 된다.
     public func push(_ destination: some Hashable, on tab: NavigationTab) {
+        switch tab {
+        case .notice, .community, .mypage:
+            if isAtRoot(tab) {
+                replaceDetailRoot(destination, on: tab)
+                return
+            }
+        case .home, .activity:
+            break
+        }
         self[tab].append(destination)
     }
 
-    /// 탭 스택에 쌓인 화면 수(루트 제외).
+    /// 분할 탭 상세 열에 표시할 첫 목적지.
+    public func detailRoot(of tab: NavigationTab) -> AnyHashable? {
+        detailRoots[tab]
+    }
+
+    /// 상세 선택을 교체하고, 이전 선택의 하위 경로를 비운다.
+    public func replaceDetailRoot(_ destination: some Hashable, on tab: NavigationTab) {
+        self[tab] = NavigationPath()
+        detailRoots[tab] = AnyHashable(destination)
+    }
+
+    /// 선택과 하위 경로를 지우고 탭의 목록으로 돌아간다.
+    public func popToRoot(_ tab: NavigationTab) {
+        self[tab] = NavigationPath()
+        detailRoots[tab] = nil
+    }
+
+    /// 상세 선택을 포함해 탭 목록 위에 열린 화면 수.
     public func depth(of tab: NavigationTab) -> Int {
-        self[tab].count
+        self[tab].count + (detailRoots[tab] == nil ? 0 : 1)
     }
 
     /// 탭이 루트에 있는지 여부.
     public func isAtRoot(_ tab: NavigationTab) -> Bool {
-        self[tab].isEmpty
+        depth(of: tab) == 0
     }
 }

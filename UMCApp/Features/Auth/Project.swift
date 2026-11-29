@@ -14,6 +14,9 @@ let project = featureProject(
         // `SyncProfileStorageUseCase`가 전역 `UserSessionManager`(#957 후속)를 주입받는다.
         .project(target: "CoreDomain", path: .relativeToRoot("Core/Domain")),
     ],
+    dataExtraDependencies: [
+        .project(target: "CoreDomain", path: .relativeToRoot("Core/Domain")),
+    ],
     presentationExtraDependencies: [
         .project(target: "CoreDI", path: .relativeToRoot("Core/DI")),
         // 승인 대기 화면의 로그아웃/탈퇴가 전역 `UserSessionManager.reset()`(#959)을 호출한다.

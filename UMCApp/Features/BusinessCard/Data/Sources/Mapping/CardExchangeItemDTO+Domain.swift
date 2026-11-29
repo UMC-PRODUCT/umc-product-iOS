@@ -39,6 +39,8 @@ extension CardExchangeItemDTO {
             github: github,
             linkedIn: linkedIn,
             blog: blog,
+            instagram: instagram,
+            personal: personal,
             avatarURL: profileImageURL,
             exchangedAt: exchangedAtDate ?? Date(),
             exchangeContext: nil,
@@ -68,6 +70,8 @@ extension CardExchangeItemDTO {
         record.github = github
         record.linkedIn = linkedIn
         record.blog = blog
+        record.instagram = instagram
+        record.personal = personal
         record.avatarURL = profileImageURL
         if let exchangedAtDate {
             record.exchangedAt = exchangedAtDate

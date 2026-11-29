@@ -413,6 +413,8 @@ private extension ReceivedCardRecord {
             github: card.profile.github,
             linkedIn: card.profile.linkedIn,
             blog: card.profile.blog,
+            instagram: card.profile.instagram,
+            personal: card.profile.personal,
             avatarURL: card.profile.avatarURL,
             exchangedAt: card.exchangedAt,
             exchangeContext: card.exchangeContext,
@@ -432,6 +434,8 @@ private extension ReceivedCardRecord {
         github = card.profile.github
         linkedIn = card.profile.linkedIn
         blog = card.profile.blog
+        instagram = card.profile.instagram
+        personal = card.profile.personal
         avatarURL = card.profile.avatarURL
         exchangedAt = card.exchangedAt
         exchangeContext = card.exchangeContext
@@ -456,6 +460,8 @@ private extension ReceivedCardRecord {
                 github: github,
                 linkedIn: linkedIn,
                 blog: blog,
+                instagram: instagram,
+                personal: personal,
                 avatarURL: avatarURL,
                 partRaw: (parsedPart == nil && !partRaw.isEmpty) ? partRaw : nil
             ),

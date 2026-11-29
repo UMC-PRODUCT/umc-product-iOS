@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import UIKit
 
 import CommunityDomain
 import CoreDesignSystem
@@ -27,7 +26,7 @@ public struct CommunityFeatureView<DetailRoot: View>: View {
     /// 공지 링크 카드 탭. 공지 상세 목적지는 App 소유(`NavigationDestination`)라 Feature 가
     /// 직접 push 할 수 없다 — 홈 탭이 쓰는 콜백 방식을 그대로 따른다 (#1027).
     private let onNoticeSelected: (NoticeDetail) -> Void
-    private let detailRoot: (AnyView) -> DetailRoot
+    private let detailRoot: (AnyView, AnyHashable?) -> DetailRoot
 
     @Environment(PathStore.self) private var pathStore
     @Environment(\.di) private var di
@@ -37,7 +36,7 @@ public struct CommunityFeatureView<DetailRoot: View>: View {
 
     public init(
         onNoticeSelected: @escaping (NoticeDetail) -> Void,
-        @ViewBuilder detailRoot: @escaping (AnyView) -> DetailRoot
+        @ViewBuilder detailRoot: @escaping (AnyView, AnyHashable?) -> DetailRoot
     ) {
         self.onNoticeSelected = onNoticeSelected
         self.detailRoot = detailRoot
@@ -107,43 +106,33 @@ public struct CommunityFeatureView<DetailRoot: View>: View {
 private struct CommunitySplitContent<DetailRoot: View>: View {
     @State private var viewModel: CommunityThreadListViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
-    @State private var selectedRoom: CommunityDestination?
     @State private var hasComposerChanges = false
     @State private var pendingThread: CommunityThread?
     @Environment(PathStore.self) private var pathStore
     @Environment(\.di) private var di
     @Environment(ErrorHandler.self) private var errorHandler
-    let detailRoot: (AnyView) -> DetailRoot
-    // iPhone은 목록을 루트로 둔 단일 스택이라 채팅방에서 한 번의 뒤로 가기로 목록에 복귀한다.
-    // 접힌 분할 화면은 목록과 채팅방 사이에 상세 열의 빈 안내 화면을 끼워 넣는다 (#1683).
-    // 회전 중 스택 종류를 바꾸면 초안·실시간 구독이 끊기므로 크기 클래스로 분기하지 않는다.
-    // 마이페이지(#1658)와 같은 임시 기준이다. 선택을 상세 열 루트로 두는 전환은 #1686.
-    private let usesSplitNavigation = UIDevice.current.userInterfaceIdiom != .phone
+    let detailRoot: (AnyView, AnyHashable?) -> DetailRoot
 
     init(
         viewModel: CommunityThreadListViewModel,
-        @ViewBuilder detailRoot: @escaping (AnyView) -> DetailRoot
+        @ViewBuilder detailRoot: @escaping (AnyView, AnyHashable?) -> DetailRoot
     ) {
         _viewModel = State(initialValue: viewModel)
         self.detailRoot = detailRoot
     }
 
     var body: some View {
-        Group {
-            if usesSplitNavigation {
-                splitContent
-            } else {
-                navigationStack(root: threadList)
-            }
+        TabSplitView(.community) {
+            threadList.disabled(!canSelectThread)
+        } detail: { root in
+            detailRoot(AnyView(detailContent(root)), root)
+                .navigationDestination(for: CommunityDestination.self) { destination in
+                    roomDestination(destination)
+                        .environment(\.closeDetailRoot, CloseDetailRootAction())
+                }
         }
-        .onChange(of: pathStore.depth(of: .community), initial: true) { _, depth in
-            compactColumn = depth == 0 ? .sidebar : .detail
-            if depth == 0 {
-                selectedRoom = nil
-                hasComposerChanges = false
-            }
+        .onChange(of: pathStore.detailRoot(of: .community)) { _, _ in
+            hasComposerChanges = false
         }
         .confirmationDialog(
             "작성 중인 메시지를 지우고 다른 스레드로 이동할까요?",
@@ -157,23 +146,6 @@ private struct CommunitySplitContent<DetailRoot: View>: View {
                 Button("지우고 이동", role: .destructive) { openThread(thread) }
             }
             Button("계속 작성", role: .cancel) { pendingThread = nil }
-        }
-    }
-
-    private var splitContent: some View {
-        NavigationSplitView(
-            columnVisibility: $columnVisibility,
-            preferredCompactColumn: $compactColumn
-        ) {
-            threadList
-                .disabled(!canSelectThread)
-                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
-        } detail: {
-            navigationStack(root: emptyDetail)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .onChange(of: horizontalSizeClass) { _, sizeClass in
-            if sizeClass == .regular { columnVisibility = .all }
         }
     }
 
@@ -199,51 +171,49 @@ private struct CommunitySplitContent<DetailRoot: View>: View {
         )
     }
 
-    private func navigationStack<Root: View>(root: Root) -> some View {
-        NavigationStack(path: Binding(
-            get: { pathStore[.community] },
-            set: { pathStore[.community] = $0 }
-        )) {
-            detailRoot(AnyView(root))
-                .navigationDestination(for: CommunityDestination.self) { destination in
-                    CommunityRoutingView(
-                        destination: destination,
-                        container: di,
-                        errorHandler: errorHandler,
-                        onThreadCreated: { viewModel.insertCreated($0) },
-                        onThreadUpdated: { viewModel.applyUpdated($0) },
-                        onThreadRemoved: { viewModel.removeThread(threadId: $0) },
-                        onThreadKicked: { threadId in
-                            Task { await viewModel.acknowledgeKick(threadId: threadId) }
-                        },
-                        onThreadToggled: { viewModel.applyToggles($0) },
-                        onComposerChange: { hasComposerChanges = $0 }
-                    )
-                    .onAppear {
-                        if case .threadRoom = destination { selectedRoom = destination }
-                    }
-                }
+    @ViewBuilder
+    private func detailContent(_ root: AnyHashable?) -> some View {
+        if let destination = root?.base as? CommunityDestination {
+            roomDestination(destination).id(destination)
+        } else {
+            emptyDetail
         }
     }
 
+    private func roomDestination(_ destination: CommunityDestination) -> some View {
+        CommunityRoutingView(
+            destination: destination,
+            container: di,
+            errorHandler: errorHandler,
+            onThreadCreated: { viewModel.insertCreated($0) },
+            onThreadUpdated: { viewModel.applyUpdated($0) },
+            onThreadRemoved: { viewModel.removeThread(threadId: $0) },
+            onThreadKicked: { threadId in
+                Task { await viewModel.acknowledgeKick(threadId: threadId) }
+            },
+            onThreadToggled: { viewModel.applyToggles($0) },
+            onComposerChange: { hasComposerChanges = $0 }
+        )
+    }
+
     private var selectedThreadID: String? {
-        guard let selectedRoom, case .threadRoom(let threadID, _) = selectedRoom else { return nil }
+        guard let destination = pathStore.detailRoot(of: .community)?.base
+            as? CommunityDestination,
+              case .threadRoom(let threadID, _) = destination else { return nil }
         return threadID
     }
 
     private var canSelectThread: Bool {
         CommunitySplitSelection.canReplaceRoom(
-            path: pathStore[.community], selectedRoom: selectedRoom
+            path: pathStore[.community], root: pathStore.detailRoot(of: .community)
         )
     }
 
     private func selectThread(_ thread: CommunityThread) {
         guard canSelectThread else { return }
-        if let selectedRoom, case .threadRoom(let selectedID, _) = selectedRoom,
-           selectedID == thread.id {
+        if selectedThreadID == thread.id {
             viewModel.markThreadRead(threadId: thread.id)
             viewModel.recordCurrentSearch()
-            compactColumn = .detail
         } else if hasComposerChanges {
             pendingThread = thread
         } else {
@@ -253,30 +223,24 @@ private struct CommunitySplitContent<DetailRoot: View>: View {
 
     private func openThread(_ thread: CommunityThread) {
         guard canSelectThread else { return }
-        let destination = CommunityDestination.threadRoom(threadId: thread.id, title: thread.title)
-        var path = NavigationPath()
-        path.append(destination)
         viewModel.markThreadRead(threadId: thread.id)
         viewModel.recordCurrentSearch()
         hasComposerChanges = false
-        selectedRoom = destination
-        pathStore[.community] = path
+        pathStore.replaceDetailRoot(
+            CommunityDestination.threadRoom(threadId: thread.id, title: thread.title),
+            on: .community
+        )
         pendingThread = nil
-        compactColumn = .detail
     }
 }
 
-/// 사이드바에서 교체할 수 있는 경로를 단일 채팅방으로 제한한다.
+/// 생성·편집·참여자 목록 위에서는 사이드바 선택을 잠근다.
 enum CommunitySplitSelection {
-    /// 생성·편집·멤버 목록·링크로 쌓인 상세는 사이드바 선택으로 제거하지 않는다.
-    static func canReplaceRoom(
-        path: NavigationPath, selectedRoom: CommunityDestination?
-    ) -> Bool {
-        guard !path.isEmpty else { return true }
-        guard let selectedRoom else { return false }
-        var expected = NavigationPath()
-        expected.append(selectedRoom)
-        return path == expected
+    static func canReplaceRoom(path: NavigationPath, root: AnyHashable?) -> Bool {
+        guard path.isEmpty else { return false }
+        guard let root else { return true }
+        guard let destination = root.base as? CommunityDestination,
+              case .threadRoom = destination else { return false }
+        return true
     }
-
 }

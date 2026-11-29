@@ -52,6 +52,12 @@ public final class NoticeDetailViewModel {
 
     /// 공지 상세 상태
     public var noticeState: Loadable<NoticeDetail>
+    var noticeContentSession: NoticeSessionContext?
+    var detailRequestID = UUID()
+
+    var visibleNoticeState: Loadable<NoticeDetail> {
+        noticeContentSession == sessionContext ? noticeState : .loading
+    }
 
     /// 작성자 표시 텍스트 (닉네임/이름-기수TH UMC 직책)
     public var authorDisplayName: String = ""
@@ -78,8 +84,9 @@ public final class NoticeDetailViewModel {
     public let noticeID: String
 
     /// 읽음 처리 완료 여부(중복 호출 방지)
-    public var hasMarkedAsRead: Bool = false
-    var isMarkingAsRead = false
+    public var hasMarkedAsRead: Bool { readReceiptSession == sessionContext }
+    var readReceiptSession: NoticeSessionContext?
+    var markingReadSession: NoticeSessionContext?
     var trackAnalytics: @MainActor (String, [String: String]) -> Void = {
         AppAnalytics.track($0, parameters: $1)
     }
@@ -154,24 +161,37 @@ public final class NoticeDetailViewModel {
 
     // MARK: - Permission State
 
-    /// 공지 수정 가능 여부 (EDIT)
-    public var canEditNotice: Bool = false
+    var sessionContext: NoticeSessionContext {
+        NoticeSessionContext(container: container)
+    }
 
-    /// 공지 삭제 가능 여부 (DELETE)
-    public var canDeleteNotice: Bool = false
+    var noticePermission: ResourcePermission?
+    var permissionSession: NoticeSessionContext?
+    var permissionRequestID = UUID()
+    var detailSession: NoticeSessionContext?
+    var readStatusDenied = false
+    var reminderDenied = false
+    var isSendingReminder = false
+    var reminderPrompt: AlertPrompt?
+
+    public var canEditNotice: Bool { hasPermission(.edit) }
+    public var canDeleteNotice: Bool { hasPermission(.delete) }
 
     /// 수정 화면 진입에 필요한 상세 데이터 준비 완료 여부
     public var isDetailPreparedForEdit: Bool = false
 
-    /// 수신 확인 현황 접근 가능 여부
     public var canViewReadStatus: Bool {
-        guard let detail = noticeState.value else { return false }
-        return NoticeReadStatusPermissionEvaluator.canViewReadStatus(
-            roles: resolvedMemberRoles,
-            userChapterId: resolvedChapterId,
-            userSchoolId: resolvedSchoolId,
-            targetAudience: detail.targetAudience
-        )
+        detailSession == sessionContext && noticeState.value != nil
+            && !readStatusDenied && hasPermission(.check)
+    }
+
+    var canSendReminders: Bool {
+        canViewReadStatus && !reminderDenied && hasPermission(.edit)
+            && noticeState.value?.noticeTab == ManagementTeam.challenger.rawValue
+    }
+
+    private func hasPermission(_ type: AuthorizationPermissionType) -> Bool {
+        permissionSession == sessionContext && noticePermission?.has(type) == true
     }
 
     // MARK: - Read Status Computed
@@ -182,43 +202,13 @@ public final class NoticeDetailViewModel {
         return selectedReadTab == .confirmed ? readStatus.confirmedUsers : readStatus.unconfirmedUsers
     }
 
-    /// 하단 메시지 표시 여부 (확인 탭에서만)
-    public var shouldShowBottomMessage: Bool {
-        selectedReadTab == .confirmed && readStatusState.value != nil
-    }
+    public var confirmedCount: String { readStatics?.readCount ?? "0" }
+    public var unconfirmedCount: String { readStatics?.unreadCount ?? "0" }
+    public var totalCount: Int { Int(readStatics?.totalCount ?? "") ?? 0 }
 
-    /// 하단 메시지 텍스트
-    public var bottomMessage: String {
-        readStatusState.value?.bottomMessage ?? ""
-    }
-
-    /// 확인한 인원 수 (버튼용)
-    public var confirmedCount: String {
-        if let readStatics { return readStatics.readCount }
-        return readStatusState.value?.confirmedCount ?? "0"
-    }
-
-    /// 확인하지 않은 인원 수 (버튼용)
-    public var unconfirmedCount: String {
-        if let readStatics { return readStatics.unreadCount }
-        return readStatusState.value?.unconfirmedCount ?? "0"
-    }
-
-    /// 전체 인원 수 (버튼용)
-    public var totalCount: Int {
-        if let readStatics { return Int(readStatics.totalCount) ?? 0 }
-        let confirmed = Int(confirmedCount) ?? 0
-        let unconfirmed = Int(unconfirmedCount) ?? 0
-        return confirmed + unconfirmed
-    }
-
-    /// 읽음 비율(0.0 ~ 1.0)
-    public var readRate: Double {
-        if let readStatics {
-            return Self.normalizedReadRate(from: readStatics.readRate)
-        }
-        guard totalCount > 0 else { return 0 }
-        return Double(Int(confirmedCount) ?? 0) / Double(totalCount)
+    /// 서버가 집계한 읽음 비율(0.0 ~ 1.0)
+    public var readRate: Double? {
+        readStatics.map { Self.normalizedReadRate(from: $0.readRate) }
     }
 
     /// 지부별로 그룹화된 사용자
@@ -246,6 +236,7 @@ public final class NoticeDetailViewModel {
         self.noticeID = model.id
         self.errorHandler = errorHandler
         self.noticeState = .loaded(model)
+        noticeContentSession = sessionContext
         let normalizedModel = normalizeTargetGenerationIfNeeded(in: model)
         noticeState = .loaded(normalizedModel)
         authorDisplayName = normalizedModel.defaultAuthorDisplayName
@@ -358,9 +349,7 @@ public final class NoticeDetailViewModel {
 
         // 화면 표시용 기수: 판별에 실패하면 비운다 — gisuId 를 기수로 노출하지 않기 위함이다(#1356).
         let displayedGeneration = resolvedGeneration ?? ""
-        // 수신 대상 기수: 판별에 성공했을 때만 보정한다. 이 값은 The Ping 열람 권한 판정
-        // (`NoticeReadStatusPermissionEvaluator.canViewReadStatus`)의 입력이라, 판별 실패를
-        // 이유로 비우면 권한까지 함께 사라진다.
+        // 수신 대상 기수는 판별할 수 있을 때만 보정한다.
         let normalizedGeneration = resolvedGeneration ?? originalGeneration
 
         guard displayedGeneration != detail.generation
@@ -385,6 +374,8 @@ public final class NoticeDetailViewModel {
             scope: detail.scope,
             category: detail.category,
             isMustRead: detail.isMustRead,
+            shouldNotify: detail.shouldNotify,
+            noticeTab: detail.noticeTab,
             title: detail.title,
             content: detail.content,
             authorID: detail.authorID,
@@ -413,25 +404,6 @@ public final class NoticeDetailViewModel {
         genRepository.normalizedGen(forAmbiguousValue: value)
     }
 
-    private var resolvedMemberRoles: [ManagementTeam] {
-        let storedRoles = (UserDefaults.standard.array(forKey: AppStorageKey.memberRoles) as? [String] ?? [])
-            .compactMap(ManagementTeam.init(rawValue:))
-        let storedHighestRole = UserDefaults.standard.string(forKey: AppStorageKey.memberRole)
-            .flatMap(ManagementTeam.init(rawValue:))
-        let combinedRoles = storedRoles + [userSessionManager.currentRole] + [storedHighestRole].compactMap { $0 }
-
-        return Array(Set(combinedRoles))
-    }
-
-    private var resolvedChapterId: String? {
-        let str = UserDefaults.standard.string(forKey: AppStorageKey.chapterId) ?? ""
-        return str.isEmpty || str == "0" ? nil : str
-    }
-
-    private var resolvedSchoolId: String? {
-        let str = UserDefaults.standard.string(forKey: AppStorageKey.schoolId) ?? ""
-        return str.isEmpty || str == "0" ? nil : str
-    }
 
 }
 

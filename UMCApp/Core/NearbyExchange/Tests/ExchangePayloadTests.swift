@@ -26,6 +26,8 @@ struct ExchangePayloadTests {
             github: "github.com/UMC-PRODUCT",
             linkedIn: "linkedin.com/in/umc",
             blog: nil,
+            instagram: "https://instagram.com/umc",
+            personal: "https://example.com",
             avatarURL: nil,
             cardLink: "umc://card/42",
             timestamp: Date(timeIntervalSince1970: 1_755_216_000)
@@ -57,6 +59,19 @@ struct ExchangePayloadTests {
         #expect(decoded.part == "")
         #expect(decoded.cardLink == "")
         #expect(decoded.usdzURL == URL(string: "https://cdn.umc.dev/card.usdz"))
+    }
+
+    @Test("Instagram·개인 링크가 없는 기존 v2 페이로드도 읽는다")
+    func decodesLegacyV2WithoutNewLinks() throws {
+        let legacy = Data("""
+        {"cardID":"abc","name":"제옹","nickname":"제옹","part":"IOS","generation":"12",
+         "university":"한양대학교","cardLink":"umc://card?memberId=42",
+         "timestamp":"2026-04-23T00:00:00Z","version":2}
+        """.utf8)
+
+        let decoded = try ExchangePayload.decode(from: legacy)
+        #expect(decoded.instagram == nil)
+        #expect(decoded.personal == nil)
     }
 
     @Test("모르는 상위 버전 페이로드는 조용히 v2로 읽지 않고 invalidPayload를 던진다")

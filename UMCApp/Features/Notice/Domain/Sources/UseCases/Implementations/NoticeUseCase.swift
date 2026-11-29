@@ -190,6 +190,10 @@ public final class NoticeUseCase: NoticeUseCaseProtocol {
         try await repository.sendReminder(noticeId: noticeId, targetIds: targetIds)
     }
     
+    public func sendReminderToAllUnread(noticeId: String) async throws {
+        try await repository.sendReminderToAllUnread(noticeId: noticeId)
+    }
+
     // MARK: 공지 수정 (PATCH)
     
     /// 공지사항 수정 (제목, 본문)
@@ -213,17 +217,28 @@ public final class NoticeUseCase: NoticeUseCaseProtocol {
         )
     }
     
+    public func replaceNoticeLinks(noticeId: String, links: [String]) async throws {
+        guard !noticeId.isEmpty else {
+            throw DomainError.custom(message: "유효하지 않은 공지입니다")
+        }
+        try validateLinks(links)
+        try await repository.replaceNoticeLinks(noticeId: noticeId, links: links)
+    }
+
+    public func replaceNoticeImages(noticeId: String, imageIds: [String]) async throws {
+        guard !noticeId.isEmpty else {
+            throw DomainError.custom(message: "유효하지 않은 공지입니다")
+        }
+        try validateImageIds(imageIds)
+        try await repository.replaceNoticeImages(noticeId: noticeId, imageIds: imageIds)
+    }
+
     /// 공지사항 링크 수정 (빈 배열 전달 시 전체 삭제)
     public func updateLinks(
         noticeId: String,
         links: [String]
     ) async throws -> NoticeDetail {
-        // 빈 배열 허용 (링크 전체 삭제 가능)
-        for link in links {
-            guard URL(string: link) != nil else {
-                throw DomainError.custom(message: "올바른 URL 형식이 아닙니다: \(link)")
-            }
-        }
+        try validateLinks(links)
         return try await repository.updateLinks(noticeId: noticeId, links: links)
     }
     
@@ -237,6 +252,15 @@ public final class NoticeUseCase: NoticeUseCaseProtocol {
         return try await repository.updateImages(noticeId: noticeId, imageIds: imageIds)
     }
     
+    private func validateLinks(_ links: [String]) throws {
+        // 빈 배열 허용 (링크 전체 삭제 가능)
+        for link in links {
+            guard URL(string: link) != nil else {
+                throw DomainError.custom(message: "올바른 URL 형식이 아닙니다: \(link)")
+            }
+        }
+    }
+
     // MARK: 공지 조회 (GET)
     
     /// 공지사항 전체 조회

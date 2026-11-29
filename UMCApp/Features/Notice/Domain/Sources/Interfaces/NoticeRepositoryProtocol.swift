@@ -46,6 +46,7 @@ public protocol NoticeRepositoryProtocol {
     
     /// 공지사항 리마인더 발송
     func sendReminder(noticeId: String, targetIds: [String]) async throws
+    func sendReminderToAllUnread(noticeId: String) async throws
     
     /// 공지사항 읽음 처리
     func readNotice(noticeId: String) async throws
@@ -65,6 +66,9 @@ public protocol NoticeRepositoryProtocol {
     ) async throws -> NoticeDetail
     
     /// 공지사항 링크 수정
+    func replaceNoticeLinks(noticeId: String, links: [String]) async throws
+    func replaceNoticeImages(noticeId: String, imageIds: [String]) async throws
+
     func updateLinks(
         noticeId: String,
         links: [String]
@@ -107,4 +111,15 @@ public protocol NoticeRepositoryProtocol {
 
     /// 공지사항에 연결된 투표 삭제
     func deleteVote(noticeId: String) async throws
+}
+
+
+public extension NoticeRepositoryProtocol {
+    func replaceNoticeLinks(noticeId: String, links: [String]) async throws {
+        _ = try await updateLinks(noticeId: noticeId, links: links)
+    }
+
+    func replaceNoticeImages(noticeId: String, imageIds: [String]) async throws {
+        _ = try await updateImages(noticeId: noticeId, imageIds: imageIds)
+    }
 }

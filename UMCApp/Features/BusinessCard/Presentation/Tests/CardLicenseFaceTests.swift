@@ -7,15 +7,15 @@
 
 import BusinessCardDomain
 import Foundation
+import SwiftUI
 import Testing
 import UMCFoundation
+import UIKit
 @testable import BusinessCardPresentation
 
 /// 명함 면 표기 중 **눈으로 못 보는 규칙**만 본다.
 ///
-/// 레이아웃은 프리뷰가 보여주므로 테스트하지 않는다. 조용히 틀려도 화면상으로는 멀쩡한 것,
-/// 즉 「뒷면이 이메일과 우선순위 맨 위 링크 하나만 싣는가」(#1679)와 「앞면·뒷면 라벨이 화면에
-/// 남은 항목만 화면 순서대로 읽는가」(#1363 · #1374)를 단정한다.
+/// 뒷면의 연락처 선별과 양면의 접근성 라벨을 검증한다.
 @Suite("명함 면 표기")
 struct CardLicenseFaceTests {
 
@@ -197,5 +197,149 @@ struct CardLicenseFaceTests {
 
     private enum Constants {
         static let memberId = "7F3C1A22-9B0D-4E68-BC51-2D0A6E4F91AB"
+    }
+}
+
+@MainActor
+@Suite("명함 얼굴 배치")
+struct BusinessCardFaceLayoutTests {
+
+    private typealias Layout = BusinessCardProfileLayout<AnyView, AnyView, AnyView>
+
+    @Test("사진 위치와 첫 연락처 위치를 유지하고 빈 상태를 가운데에 둔다",
+          arguments: [DynamicTypeSize.xxxLarge, .accessibility1, .accessibility5])
+    func faceContentAligns(at size: DynamicTypeSize) throws {
+        let front = try image(for: .front, at: size)
+        let one = try image(for: .contacts, at: size, contactCount: 1)
+        let two = try image(for: .contacts, at: size, contactCount: 2)
+        let empty = try image(for: .empty, at: size)
+        let frontAvatar = try #require(bounds(of: .avatar, in: front))
+        let oneAvatar = try #require(bounds(of: .avatar, in: one))
+        let twoAvatar = try #require(bounds(of: .avatar, in: two))
+        let firstOfOne = try #require(bounds(of: .details, in: one))
+        let firstOfTwo = try #require(bounds(of: .details, in: two))
+        let emptyLabel = try #require(bounds(of: .details, in: empty))
+
+        #expect(frontAvatar == oneAvatar)
+        #expect(frontAvatar == twoAvatar)
+        #expect(firstOfOne == firstOfTwo)
+        #expect(bounds(of: .avatar, in: empty) == nil)
+        #expect(abs(emptyLabel.midX - CGFloat(empty.width) / 2) <= 1)
+        #expect(abs(emptyLabel.midY - CGFloat(empty.height) / 2) <= 1)
+        #expect([one.height, two.height, empty.height].allSatisfy { $0 == front.height })
+    }
+
+    @Test("실제 명함 높이는 앞뒷면과 연락처 수에 관계없이 유지된다",
+          arguments: [DynamicTypeSize.xxxLarge, .accessibility1, .accessibility5])
+    func fullCardHeightIsStable(at size: DynamicTypeSize) {
+        func measure(_ flipped: Bool, contactCount: Int) -> CGFloat {
+            let card = MyCard(
+                memberId: "42", name: "김유엠", nickname: "유엠디",
+                part: .mobileProductEngineer, generation: "12", university: "한양대학교",
+                email: contactCount > 0 ? "one@umc.dev" : nil,
+                github: contactCount > 1 ? "github.com/umc" : nil,
+                linkedIn: nil, blog: nil, avatarURL: nil
+            )
+            let host = UIHostingController(rootView:
+                BusinessCardFaceView(card: card, isFlipped: flipped)
+                    .environment(\.dynamicTypeSize, size)
+            )
+            return host.sizeThatFits(in: CGSize(width: 380, height: 1024)).height
+        }
+
+        let front = measure(false, contactCount: 2)
+        #expect(front > 150)
+        for count in 0...2 {
+            #expect(abs(measure(true, contactCount: count) - front) < 1)
+        }
+    }
+
+    private func image(
+        for face: Layout.Face, at size: DynamicTypeSize, contactCount: Int = 0
+    ) throws -> CGImage {
+        let layout = Layout(layout: BusinessCardFaceView.faceLayout(for: size), face: face) {
+            AnyView(Marker.avatar.color.frame(width: 70, height: 70))
+        } profile: {
+            AnyView(
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("김유엠/유엠디").font(.title3)
+                    Text("Mobile Product Engineer").font(.subheadline)
+                    Text("한양대학교").font(.caption)
+                    Text("GEN. 12").font(.caption)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            )
+        } details: {
+            AnyView(
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(contactCount == 0 ? "등록된 연락처가 없어요" : "one@umc.dev")
+                        .font(.footnote)
+                        .foregroundStyle(.black)
+                        .lineLimit(1)
+                        .background(Marker.details.color)
+                    if contactCount == 2 {
+                        Text("github.com/umc").font(.footnote)
+                    }
+                }
+            )
+        }
+        let renderer = ImageRenderer(
+            content: layout.frame(width: 332).environment(\.dynamicTypeSize, size)
+                .background(.white)
+        )
+        renderer.scale = 2
+        return try #require(renderer.cgImage)
+    }
+
+    private enum Marker {
+        case avatar
+        case details
+
+        var color: Color {
+            switch self {
+            case .avatar: Color(red: 0, green: 1, blue: 0)
+            case .details: Color(red: 1, green: 0, blue: 0)
+            }
+        }
+
+        func matches(red: UInt8, green: UInt8, blue: UInt8) -> Bool {
+            switch self {
+            case .avatar: green > 240 && red < 16 && blue < 16
+            case .details: red > 240 && green < 16 && blue < 16
+            }
+        }
+    }
+
+    private func bounds(of marker: Marker, in image: CGImage) -> CGRect? {
+        let width = image.width
+        let height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        return pixels.withUnsafeMutableBytes { buffer -> CGRect? in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    | CGBitmapInfo.byteOrder32Big.rawValue
+            ) else { return nil }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var minX = width
+            var minY = height
+            var maxX = -1
+            var maxY = -1
+            for y in 0..<height {
+                for x in 0..<width {
+                    let index = (y * width + x) * 4
+                    guard marker.matches(
+                        red: buffer[index], green: buffer[index + 1], blue: buffer[index + 2]
+                    ) else { continue }
+                    minX = min(minX, x)
+                    minY = min(minY, y)
+                    maxX = max(maxX, x)
+                    maxY = max(maxY, y)
+                }
+            }
+            guard maxX >= minX, maxY >= minY else { return nil }
+            return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        }
     }
 }

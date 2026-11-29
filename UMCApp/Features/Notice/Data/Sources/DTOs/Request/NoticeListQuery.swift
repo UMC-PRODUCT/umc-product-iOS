@@ -21,6 +21,7 @@ public struct NoticeListQuery: Encodable {
     /// 대상 역할 하한선 (필수). 일반 챌린저 공지는 `CHALLENGER`,
     /// 운영진 공지는 `CENTRAL_MEMBER` / `SCHOOL_CORE` / `SCHOOL_PART_LEADER`.
     public let noticeTab: String
+    public let challengerRoleId: String?
     public let page: Int
     public let size: Int
     public let sort: [String]
@@ -31,6 +32,7 @@ public struct NoticeListQuery: Encodable {
         schoolId: String?,
         part: UMCPartType?,
         noticeTab: String,
+        challengerRoleId: String? = nil,
         page: Int,
         size: Int,
         sort: [String]
@@ -40,6 +42,7 @@ public struct NoticeListQuery: Encodable {
         self.schoolId = schoolId
         self.part = part
         self.noticeTab = noticeTab
+        self.challengerRoleId = challengerRoleId
         self.page = page
         self.size = size
         self.sort = sort
@@ -52,6 +55,9 @@ public struct NoticeListQuery: Encodable {
             "page": page,
             "size": size,
         ]
+        if let challengerRoleId {
+            params["challengerRoleId"] = challengerRoleId
+        }
         if !sort.isEmpty {
             params["sort"] = sort
         }
@@ -83,6 +89,7 @@ extension NoticeListQuery {
             schoolId: request.schoolId,
             part: request.part,
             noticeTab: request.noticeTab,
+            challengerRoleId: request.challengerRoleId,
             page: request.page,
             size: request.size,
             sort: request.sort

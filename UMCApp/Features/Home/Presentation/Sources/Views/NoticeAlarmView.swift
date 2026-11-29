@@ -6,151 +6,136 @@
 //
 
 import CoreDesignSystem
+import CoreDomain
 import CoreUIComponents
 import HomeDomain
-import SwiftData
 import SwiftUI
+import UMCFoundation
 
-/// 알림 보관함 화면 — 로컬에 저장된 알림 내역을 최신순으로 보여준다.
 public struct NoticeAlarmView: View {
 
-    // MARK: - Property
+    @AppStorage(AppStorageKey.memberId) private var memberId = ""
+    @State private var viewModel: NotificationArchiveViewModel
 
-    @Environment(\.modelContext) private var modelContext
+    private let currentScope: () -> NotificationArchiveViewModel.Scope?
+    private let supportsDeepLink: (URL) -> Bool
+    private let openDeepLink: (URL) -> Void
 
-    @Query(sort: \NoticeHistoryData.createdAt, order: .reverse)
-    private var notices: [NoticeHistoryData]
-
-    // MARK: - Constants
-
-    fileprivate enum Constants {
-        static let emptyTitle: String = "알림 내역이 없습니다."
-        static let emptySystemImage: String = "bell.slash"
-        static let emptyDescription: String = "새로운 소식이 도착하면 이곳에 표시됩니다."
-        static let deleteAllTitle: String = "전체 삭제"
+    public init(
+        useCase: FetchNotificationArchiveUseCase,
+        session: UserSessionManager,
+        serverURL: @escaping () -> URL,
+        supportsDeepLink: @escaping (URL) -> Bool,
+        openDeepLink: @escaping (URL) -> Void
+    ) {
+        let currentScope: () -> NotificationArchiveViewModel.Scope? = {
+            guard let memberId = AppStorageKey.memberIdString(), !memberId.isEmpty else {
+                return nil
+            }
+            return NotificationArchiveViewModel.Scope(
+                memberId: memberId, sessionRevision: session.sessionRevision, serverURL: serverURL()
+            )
+        }
+        self.currentScope = currentScope
+        self.supportsDeepLink = supportsDeepLink
+        self.openDeepLink = openDeepLink
+        _viewModel = State(initialValue: NotificationArchiveViewModel(
+            useCase: useCase, currentScope: currentScope
+        ))
     }
-
-    // MARK: - Init
-
-    public init() {}
-
-    // MARK: - Body
 
     public var body: some View {
-        Group {
-            if notices.isEmpty {
-                emptyView
-            } else {
-                noticeList
-            }
-        }
-        .umcDefaultBackground()
-        .navigation(naviTitle: NavigationTitle.Notice.alarmArchive, displayMode: .inline)
-        .toolbar {
-            if !notices.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(Constants.deleteAllTitle, role: .destructive, action: deleteAllNotices)
-                }
-            }
-        }
-    }
-
-    // MARK: - Component
-
-    private var emptyView: some View {
-        ContentUnavailableView(
-            Constants.emptyTitle,
-            systemImage: Constants.emptySystemImage,
-            description: Text(Constants.emptyDescription)
-        )
-    }
-
-    private var noticeList: some View {
+        let scope = memberId.isEmpty ? nil : currentScope()
         List {
-            ForEach(notices) { notice in
-                NoticeAlarmCard(notice: notice)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(DefaultConstant.defaultListPadding)
+            if scope == nil {
+                statusRow("로그인이 필요해요", image: "person.crop.circle")
+            } else if viewModel.scope != scope {
+                loadingRow
+            } else {
+                archiveRows
             }
-            .onDelete(perform: deleteNotices)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .umcDefaultBackground()
+        .navigation(naviTitle: NavigationTitle.Notice.alarmArchive, displayMode: .inline)
+        .task(id: scope) { await viewModel.refresh() }
+        .refreshable { await viewModel.refresh() }
     }
 
-    // MARK: - Function
-
-    private func deleteNotices(at offsets: IndexSet) {
-        for index in offsets {
-            modelContext.delete(notices[index])
+    @ViewBuilder
+    private var archiveRows: some View {
+        if let failure = viewModel.failure {
+            failureRow(failure)
+        } else if !viewModel.hasLoaded || (viewModel.isLoading && viewModel.notifications.isEmpty) {
+            loadingRow
+        } else if viewModel.notifications.isEmpty {
+            statusRow(
+                "알림 내역이 없습니다.",
+                image: "bell.slash",
+                description: "새로운 소식이 도착하면 이곳에 표시됩니다."
+            )
         }
-        try? modelContext.save()
-    }
 
-    private func deleteAllNotices() {
-        for notice in notices {
-            modelContext.delete(notice)
-        }
-        try? modelContext.save()
-    }
-}
-
-// MARK: - Preview
-
-#if DEBUG
-#Preview {
-    NavigationStack {
-        NoticeAlarmPreviewSeedView()
-    }
-    .modelContainer(for: [NoticeHistoryData.self], inMemory: true)
-}
-
-private struct NoticeAlarmPreviewSeedView: View {
-
-    @Environment(\.modelContext) private var modelContext
-
-    @Query(sort: \NoticeHistoryData.createdAt, order: .reverse)
-    private var notices: [NoticeHistoryData]
-
-    var body: some View {
-        NoticeAlarmView()
-            .task {
-                guard notices.isEmpty else { return }
-                seedDummyNotices(modelContext: modelContext)
+        ForEach(viewModel.notifications) { notice in
+            Group {
+                if let url = notice.deepLink, supportsDeepLink(url) {
+                    Button {
+                        openDeepLink(url)
+                    } label: {
+                        NoticeAlarmCard(notice: notice)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NoticeAlarmCard(notice: notice)
+                }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(DefaultConstant.defaultListPadding)
+        }
+
+        if viewModel.hasNextPage && viewModel.failure == nil {
+            Button("알림 더 보기") {
+                Task { await viewModel.loadMore() }
+            }
+            .disabled(viewModel.isLoading)
+        }
+    }
+
+    private var loadingRow: some View {
+        ProgressView("알림을 불러오는 중")
+            .frame(maxWidth: .infinity)
+            .listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder
+    private func failureRow(_ failure: NotificationArchiveViewModel.Failure) -> some View {
+        switch failure {
+        case .unsupported:
+            statusRow("이 서버는 알림 보관함을 지원하지 않아요", image: "bell.slash")
+        case .unauthorized:
+            statusRow("알림을 볼 수 없어요", image: "lock",
+                      description: "로그인 상태와 접근 권한을 확인해 주세요.")
+        case .retryable:
+            RetryContentUnavailableView(
+                title: "알림을 불러오지 못했어요",
+                systemImage: "exclamationmark.triangle",
+                description: "잠시 후 다시 시도해 주세요.",
+                isRetrying: viewModel.isLoading
+            ) {
+                await viewModel.retry()
+            }
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private func statusRow(_ title: String, image: String, description: String? = nil) -> some View {
+        ContentUnavailableView {
+            Label(title, systemImage: image)
+        } description: {
+            if let description { Text(description) }
+        }
+        .listRowSeparator(.hidden)
     }
 }
-
-private func seedDummyNotices(modelContext: ModelContext) {
-    let dummyNotices: [NoticeHistoryData] = [
-        NoticeHistoryData(
-            title: "중앙 해커톤 참여 확정",
-            content: "축하합니다! 해커톤 참가가 확정되었습니다.",
-            icon: .success,
-            createdAt: .now.addingTimeInterval(-60 * 5)
-        ),
-        NoticeHistoryData(
-            title: "정기 세션 불참 경고",
-            content: "무단 결석 1회가 누적되었습니다.",
-            icon: .warning,
-            createdAt: .now.addingTimeInterval(-60 * 30)
-        ),
-        NoticeHistoryData(
-            title: "운영진 면접 결과 안내",
-            content: "이번 기수 운영진 면접 결과를 확인해주세요.",
-            icon: .info,
-            createdAt: .now.addingTimeInterval(-60 * 60 * 2)
-        ),
-        NoticeHistoryData(
-            title: "출석 점검 필요",
-            content: "출석률이 기준 미만입니다. 다음 세션 출석이 필요합니다.",
-            icon: .error,
-            createdAt: .now.addingTimeInterval(-60 * 60 * 24)
-        )
-    ]
-
-    dummyNotices.forEach { modelContext.insert($0) }
-    try? modelContext.save()
-}
-#endif

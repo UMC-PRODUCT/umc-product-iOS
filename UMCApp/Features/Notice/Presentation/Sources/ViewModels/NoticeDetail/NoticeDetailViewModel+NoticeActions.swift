@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import CoreDomain
 import UMCFoundation
 import MyPageDomain
 import NoticeDomain
@@ -17,61 +18,55 @@ extension NoticeDetailViewModel {
     /// 공지사항 상세 조회 (최신 데이터 fetch)
     @MainActor
     public func fetchNoticeDetail() async {
-        if noticeState.isIdle {
+        let session = sessionContext
+        let requestID = UUID()
+        detailRequestID = requestID
+        detailSession = nil
+        isDetailPreparedForEdit = false
+        if noticeContentSession != session {
+            noticeState = .loading
+            noticeContentSession = session
+            authorDisplayName = ""
+            authorProfileSummary = nil
+            hasResolvedAuthorProfile = false
+            isAuthorProfileLoading = false
+            isVoteLoading = true
+            readReceiptSession = nil
+            clearReadStatus()
+        } else if noticeState.isIdle {
             noticeState = .loading
         }
-        defer { isVoteLoading = false }
+        defer {
+            if session == sessionContext, requestID == detailRequestID {
+                isVoteLoading = false
+            }
+        }
 
         do {
             let noticeDetail = try await noticeUseCase.getDetailNotice(noticeId: noticeID)
+            guard session == sessionContext, requestID == detailRequestID,
+                  !Task.isCancelled else { return }
             let mergedDetail = Self.mergeFetchedNoticeDetail(
                 fetched: noticeDetail,
                 fallback: noticeState.value
             )
             let normalizedDetail = normalizeTargetGenerationIfNeeded(in: mergedDetail)
             noticeState = .loaded(normalizedDetail)
+            detailSession = session
             refreshAuthorDisplayName(for: normalizedDetail)
             await fetchAuthorProfileIfNeeded(for: normalizedDetail)
+            guard session == sessionContext, requestID == detailRequestID,
+                  !Task.isCancelled else { return }
             isDetailPreparedForEdit = true
-        } catch let error as RepositoryError {
-            noticeState = .failed(.repository(error))
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "fetchNoticeDetail",
-                    retryAction: { [weak self] in
-                        Task { await self?.fetchNoticeDetail() }
-                    }
-                )
-            )
-
-        } catch let error as DomainError {
-            noticeState = .failed(.domain(error))
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "fetchNoticeDetail",
-                    retryAction: { [weak self] in
-                        Task { await self?.fetchNoticeDetail() }
-                    }
-                )
-            )
-        } catch let error as NetworkError {
-            noticeState = .failed(.network(error))
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "fetchNoticeDetail",
-                    retryAction: { [weak self] in
-                        Task { await self?.fetchNoticeDetail() }
-                    }
-                )
-            )
         } catch {
-            noticeState = .failed(.unknown(message: error.localizedDescription))
+            guard session == sessionContext, requestID == detailRequestID,
+                  !Task.isCancelled else { return }
+            if let domainError = error as? DomainError {
+                noticeState = .failed(.domain(domainError))
+            } else {
+                noticeState = .failed(AppError.from(error))
+            }
+            clearReadStatus()
             errorHandler.handle(
                 error,
                 context: ErrorContext(
@@ -88,6 +83,8 @@ extension NoticeDetailViewModel {
     /// 공지 작성자의 멤버 프로필을 조회해 이름/닉네임/기수/역할 표시용 상태를 갱신합니다.
     @MainActor
     public func fetchAuthorProfileIfNeeded(for detail: NoticeDetail) async {
+        let session = sessionContext
+        let requestID = detailRequestID
         hasResolvedAuthorProfile = false
 
         guard let rawMemberId = detail.authorMemberId,
@@ -100,17 +97,17 @@ extension NoticeDetailViewModel {
 
         isAuthorProfileLoading = true
         defer {
-            isAuthorProfileLoading = false
-            hasResolvedAuthorProfile = true
+            if session == sessionContext, requestID == detailRequestID {
+                isAuthorProfileLoading = false
+                hasResolvedAuthorProfile = true
+            }
         }
 
-        do {
-            authorProfileSummary = try await container
-                .resolve(MyPageRepositoryProtocol.self)
-                .fetchMemberProfile(memberId: memberId)
-        } catch {
-            authorProfileSummary = nil
-        }
+        let summary = try? await container.resolve(MyPageRepositoryProtocol.self)
+            .fetchMemberProfile(memberId: memberId)
+        guard session == sessionContext, requestID == detailRequestID,
+              !Task.isCancelled else { return }
+        authorProfileSummary = summary
     }
 
     public static func mergeFetchedNoticeDetail(
@@ -139,6 +136,8 @@ extension NoticeDetailViewModel {
             scope: fetched.scope,
             category: fetched.category,
             isMustRead: fetched.isMustRead,
+            shouldNotify: fetched.shouldNotify,
+            noticeTab: fetched.noticeTab,
             title: fetched.title,
             content: fetched.content,
             authorID: fetched.authorID,
@@ -187,10 +186,22 @@ extension NoticeDetailViewModel {
     /// 공지 리소스 권한 조회
     @MainActor
     public func fetchNoticePermission() async {
+        let session = sessionContext
+        let requestID = UUID()
+        permissionRequestID = requestID
+        noticePermission = nil
+        if permissionSession != session {
+            clearReadStatus()
+            reminderDenied = false
+            reminderPrompt = nil
+        }
+        permissionSession = session
+
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--notice-force-permission") {
-            canEditNotice = true
-            canDeleteNotice = true
+            noticePermission = ResourcePermission(
+                resourceType: .notice, resourceId: noticeID, grantedPermissions: [.edit, .delete]
+            )
             return
         }
         #endif
@@ -200,36 +211,23 @@ extension NoticeDetailViewModel {
                 resourceType: .notice,
                 resourceId: noticeID
             )
-            canEditNotice = permission.has(.edit)
-            canDeleteNotice = permission.has(.delete)
-        } catch let error as RepositoryError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "fetchNoticePermission")
-            )
-            canEditNotice = false
-            canDeleteNotice = false
-        } catch let error as DomainError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "fetchNoticePermission")
-            )
-            canEditNotice = false
-            canDeleteNotice = false
-        } catch let error as NetworkError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "fetchNoticePermission")
-            )
-            canEditNotice = false
-            canDeleteNotice = false
+            guard requestID == permissionRequestID, session == sessionContext,
+                  !Task.isCancelled else { return }
+            guard permission.resourceType == .notice, permission.resourceId == noticeID else {
+                clearReadStatus()
+                return
+            }
+            noticePermission = permission
+            readStatusDenied = false
+            if !permission.has(.check) { clearReadStatus() }
         } catch {
+            guard requestID == permissionRequestID, session == sessionContext,
+                  !Task.isCancelled else { return }
+            clearReadStatus()
             errorHandler.handle(
                 error,
                 context: ErrorContext(feature: "Notice", action: "fetchNoticePermission")
             )
-            canEditNotice = false
-            canDeleteNotice = false
         }
     }
 
@@ -256,218 +254,102 @@ extension NoticeDetailViewModel {
     /// 공지 상세 진입 시 1회 읽음 처리
     @MainActor
     public func markAsReadIfNeeded() async -> Bool {
-        guard !hasMarkedAsRead, !isMarkingAsRead else { return false }
+        let session = sessionContext
+        guard !hasMarkedAsRead, markingReadSession != session else { return false }
         guard !noticeID.isEmpty && noticeID != "0" else { return false }
 
-        isMarkingAsRead = true
-        defer { isMarkingAsRead = false }
-        // 로컬 기록은 재진입 중복만 줄인다. 서버의 최초 열람 여부를 뜻하지 않는다.
-        let memberId = currentMemberId
+        markingReadSession = session
+        defer {
+            if markingReadSession == session { markingReadSession = nil }
+        }
+        let memberId = session.memberId
         let readIDs = memberId > 0
             ? try? noticeReadRepository.fetchReadNoticeIDs(memberId: String(memberId))
             : nil
 
         do {
             try await noticeUseCase.readNotice(noticeId: noticeID)
-            persistReadStateIfPossible()
-            hasMarkedAsRead = true
-            if let readIDs, !readIDs.contains(noticeID), currentMemberId == memberId {
+            guard session == sessionContext, !Task.isCancelled else { return false }
+            if memberId > 0 {
+                try? noticeReadRepository.markAsRead(
+                    noticeId: noticeID, memberId: String(memberId)
+                )
+            }
+            readReceiptSession = session
+            if let readIDs, !readIDs.contains(noticeID) {
                 trackAnalytics("notice_read_confirmed", [:])
             }
             return true
-        } catch let error as RepositoryError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "markAsReadIfNeeded"
-                )
-            )
-            // 읽음 처리 실패는 상세 진입을 막지 않습니다.
-            return false
-        } catch let error as DomainError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "markAsReadIfNeeded"
-                )
-            )
-            // 읽음 처리 실패는 상세 진입을 막지 않습니다.
-            return false
-        } catch let error as NetworkError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "markAsReadIfNeeded"
-                )
-            )
-            // 읽음 처리 실패는 상세 진입을 막지 않습니다.
-            return false
         } catch {
+            guard session == sessionContext, !Task.isCancelled else { return false }
             errorHandler.handle(
                 error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "markAsReadIfNeeded"
-                )
+                context: ErrorContext(feature: "Notice", action: "markAsReadIfNeeded")
             )
-            // 읽음 처리 실패는 상세 진입을 막지 않습니다.
             return false
         }
     }
 
-    private func persistReadStateIfPossible() {
-        guard currentMemberId > 0 else { return }
-
-        do {
-            try noticeReadRepository.markAsRead(
-                noticeId: String(noticeID),
-                memberId: String(currentMemberId)
-            )
-        } catch {
-            // 로컬 읽음 상태 저장 실패는 화면 흐름을 막지 않습니다.
-        }
-    }
-
-    /// 리마인더 발송
+    /// 선택한 미확인 대상에게 재알림을 요청합니다.
     @MainActor
     public func sendReminder(targetIds: [String]) async {
-        do {
-            #if DEBUG
-            print("[NoticeReminder] request targetIds: \(targetIds)")
-            #endif
-
-            try await noticeUseCase.sendReminder(
-                noticeId: noticeID,
-                targetIds: targetIds
-            )
-
-            let successMessage: String
-            if targetIds.count == 1, let singleTargetId = targetIds.first {
-                successMessage = "1명에게 리마인더를 발송했습니다. (ID: \(singleTargetId))"
-            } else {
-                successMessage = "\(targetIds.count)명에게 리마인더를 발송했습니다."
-            }
-
-            alertPrompt = AlertPrompt(
-                id: .init(),
-                title: "리마인더 발송 완료",
-                message: successMessage,
-                positiveBtnTitle: "확인"
-            )
-
-        } catch let error as DomainError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "sendReminder",
-                    retryAction: { [weak self] in
-                        guard let self = self else { return }
-                        Task {
-                            await self.sendReminder(targetIds: targetIds)
-                        }
-                    }
-                )
-            )
-        } catch let error as RepositoryError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "sendReminder",
-                    retryAction: { [weak self] in
-                        guard let self = self else { return }
-                        Task {
-                            await self.sendReminder(targetIds: targetIds)
-                        }
-                    }
-                )
-            )
-        } catch let error as NetworkError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "sendReminder",
-                    retryAction: { [weak self] in
-                        guard let self = self else { return }
-                        Task {
-                            await self.sendReminder(targetIds: targetIds)
-                        }
-                    }
-                )
-            )
-        } catch {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "sendReminder",
-                    retryAction: { [weak self] in
-                        guard let self = self else { return }
-                        Task {
-                            await self.sendReminder(targetIds: targetIds)
-                        }
-                    }
-                )
-            )
+        guard !targetIds.isEmpty else { return }
+        await submitReminder {
+            try await noticeUseCase.sendReminder(noticeId: noticeID, targetIds: targetIds)
         }
     }
 
-    /// 미확인 사용자 전체에게 리마인더를 발송합니다.
-    ///
-    /// 커서 기반 페이징으로 전체 미확인 사용자를 수집한 뒤 일괄 발송합니다.
+    /// 현재 필터와 관계없이 미확인 대상 전체에 재알림을 요청합니다.
     @MainActor
     public func sendReminderToAllUnreadUsers() async {
-        do {
-            var cursor = 0
-            var hasNext = true
-            var targetIds: Set<String> = []
-
-            // 커서 기반으로 모든 미확인 사용자 ID를 수집
-            while hasNext {
-                let response = try await fetchReadStatusPage(
-                    cursorId: cursor,
-                    status: .unconfirmed
-                )
-
-                response.users.forEach {
-                    targetIds.insert($0.id)
-                }
-                hasNext = response.hasNext
-                cursor = parseCursor(response.nextCursor) ?? 0
-
-                // 서버가 빈 커서를 반환하면 무한 루프 방지
-                if hasNext && response.nextCursor.isEmpty {
-                    break
-                }
-            }
-
-            await sendReminder(targetIds: Array(targetIds))
-        } catch let error as DomainError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "sendReminderToAllUnreadUsers")
-            )
-        } catch let error as RepositoryError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "sendReminderToAllUnreadUsers")
-            )
-        } catch let error as NetworkError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "sendReminderToAllUnreadUsers")
-            )
-        } catch {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "sendReminderToAllUnreadUsers")
-            )
+        await submitReminder(isForAll: true) {
+            try await noticeUseCase.sendReminderToAllUnread(noticeId: noticeID)
         }
+    }
+
+    @MainActor
+    private func submitReminder(
+        isForAll: Bool = false,
+        request: () async throws -> Void
+    ) async {
+        guard canSendReminders, !isSendingReminder else { return }
+        let session = sessionContext
+        isSendingReminder = true
+        defer { isSendingReminder = false }
+
+        do {
+            try await request()
+            guard session == sessionContext, !Task.isCancelled else { return }
+            showReminderPrompt(title: "재알림 요청 완료")
+        } catch {
+            guard session == sessionContext, !Task.isCancelled else { return }
+            switch AppError.from(error) {
+            case .network(.requestFailed(statusCode: 403, data: _)):
+                reminderDenied = true
+                showReminderPrompt(title: "재알림을 보낼 권한이 없어요")
+            case .repository(.serverError(code: "NOTICE-0014", message: _)) where isForAll,
+                 .network(.requestFailed(statusCode: 429, data: _)) where isForAll:
+                showReminderPrompt(title: "전체 재알림은 오늘 이미 요청했어요")
+            case .repository(.serverError(code: "NOTICE-0015", message: _)) where isForAll:
+                showReminderPrompt(title: "재알림을 보낼 미확인 대상이 없어요")
+                readStatics = nil
+                hasPrefetchedReadStatics = false
+                await fetchReadStatus(showLoadingState: false)
+            case .network(.requestFailed(statusCode: 404, data: _)) where isForAll:
+                showReminderPrompt(title: "이 환경에서는 전체 재알림을 사용할 수 없어요")
+            default:
+                showReminderPrompt(title: "재알림 요청 실패", message: AppError.from(error).userMessage)
+            }
+        }
+    }
+
+    private func showReminderPrompt(title: String, message: String = "") {
+        reminderPrompt = AlertPrompt(
+            id: .init(),
+            title: title,
+            message: message,
+            positiveBtnTitle: "확인"
+        )
     }
 
     // MARK: - Update Actions

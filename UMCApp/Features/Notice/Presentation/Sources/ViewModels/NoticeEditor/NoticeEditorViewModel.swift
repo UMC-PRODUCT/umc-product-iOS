@@ -68,6 +68,11 @@ public final class NoticeEditorViewModel {
 
     /// 사용자 권한/역할 (AppStorage 반영)
     public var memberRole: ManagementTeam?
+    var activeWriteRoles: [ProfileRole]?
+    var isExpandedWritePolicyEnabled = false
+    var targetOptionsRevision = 0
+    var writeContextRevision = 0
+
 
     /// 뷰에서 전달받는 사용자 컨텍스트(우선 적용)
     public var userGisuId: String?
@@ -99,8 +104,15 @@ public final class NoticeEditorViewModel {
     /// ViewModel 기능을 extension 파일로 분리해 관리하므로,
     /// 동일 타입 extension에서도 상태 전환이 가능하도록 setter를 내부 공개합니다.
     public var createState: Loadable<NoticeDetail> = .idle
+    var currentCreationSession: NoticeSessionContext {
+        NoticeSessionContext(container: container)
+    }
+
+    // API 호스트는 앱 번들의 설정으로 고정됩니다.
+    var creationSession: NoticeSessionContext?
     var pendingCreatedNotice: NoticeDetail?
     var hasSavedVote = false
+    var hasAttemptedVoteCreation = false
     static let maximumImageCount = 10
 
     /// 선택된 메인 카테고리
@@ -263,11 +275,9 @@ public final class NoticeEditorViewModel {
 
         switch mode {
         case .create:
-            // 서버 스펙: 운영진 공지는 기수 필수
-            if case .management = selectedCategory, resolvedGisuIdValue <= 0 {
-                return false
-            }
             return hasRequiredFields
+                && (creationSession == nil || creationSession == currentCreationSession)
+                && (pendingCreatedNotice != nil || hasValidCreationTarget)
         case .edit:
             return hasRequiredFields && hasEditableChanges
         }
@@ -287,6 +297,7 @@ public final class NoticeEditorViewModel {
         self.userGisuId = selectedGisuId.map { String($0) }
 
         let role = memberRoleRaw.flatMap { ManagementTeam(rawValue: $0) }
+        memberRole = role
         let categories = Self.availableCategories(for: nil, memberRole: role)
         availableCategories = categories
         selectedCategory = initialCategory.flatMap { categories.contains($0) ? $0 : nil } ?? categories.first ?? .all

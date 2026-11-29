@@ -7,6 +7,7 @@
 
 #if DEBUG
 import AuthDomain
+import CoreDomain
 
 /// 카카오 로그인 서버 미등록 기간 한정 인증 Repository stub (핵심규칙 #5).
 ///
@@ -70,4 +71,8 @@ struct StubAuthRepository: AuthRepositoryProtocol {
         kakaoAccessToken: String?
     ) async throws {}
 }
+struct StubActiveMemberRolesRepository: ActiveMemberRolesRepository {
+    func fetchActiveMemberRoles() async throws -> [ProfileRole]? { nil }
+}
+
 #endif

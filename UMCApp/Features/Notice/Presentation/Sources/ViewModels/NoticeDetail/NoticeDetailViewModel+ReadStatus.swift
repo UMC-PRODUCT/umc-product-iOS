@@ -29,59 +29,27 @@ extension NoticeDetailViewModel {
     /// 상세 목록(read-status)은 시트 진입 시점에만 로드합니다.
     @MainActor
     public func prefetchReadStaticsIfNeeded(forceReload: Bool = false) async {
-        guard canViewReadStatus else { return }
+        guard canViewReadStatus, !isReadStaticsLoading else { return }
         guard forceReload || !hasPrefetchedReadStatics else { return }
-        guard !noticeID.isEmpty && noticeID != "0" else { return }
-        if forceReload == false, readStatics != nil { return }
+        let revision = readStatusRevision
 
         isReadStaticsLoading = true
-        defer { isReadStaticsLoading = false }
-        do {
-            readStatics = try await noticeUseCase.getReadStatics(noticeId: noticeID)
-            hasPrefetchedReadStatics = true
-        } catch let error as RepositoryError {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "prefetchReadStaticsIfNeeded"
-                )
-            )
-            // 통계 선조회 실패는 상세 진입을 막지 않으며, 시트 진입 시 재시도할 수 있습니다.
-        } catch {
-            errorHandler.handle(
-                error,
-                context: ErrorContext(
-                    feature: "Notice",
-                    action: "prefetchReadStaticsIfNeeded"
-                )
-            )
-            // 통계 선조회 실패는 상세 진입을 막지 않으며, 시트 진입 시 재시도할 수 있습니다.
+        defer {
+            if revision == readStatusRevision { isReadStaticsLoading = false }
         }
-    }
-
-    /// 읽음 처리 직후 UI를 즉시 반영하기 위해 통계를 낙관적으로 갱신합니다.
-    public func applyOptimisticReadStatics() {
-        guard let current = readStatics else { return }
-
-        let readCount = Int(current.readCount) ?? 0
-        let unreadCount = Int(current.unreadCount) ?? 0
-        let totalCount = Int(current.totalCount) ?? max(readCount + unreadCount, 0)
-
-        guard totalCount > 0 else { return }
-        guard unreadCount > 0 else { return }
-        guard readCount < totalCount else { return }
-
-        let nextReadCount = readCount + 1
-        let nextUnreadCount = max(unreadCount - 1, 0)
-        let nextReadRate = Double(nextReadCount) / Double(totalCount) * 100
-
-        readStatics = NoticeReadStatics(
-            totalCount: String(totalCount),
-            readCount: String(nextReadCount),
-            unreadCount: String(nextUnreadCount),
-            readRate: String(nextReadRate)
-        )
+        do {
+            let statistics = try await noticeUseCase.getReadStatics(noticeId: noticeID)
+            guard isCurrentReadStatusRequest(revision) else { return }
+            readStatics = statistics
+            hasPrefetchedReadStatics = true
+        } catch {
+            guard isCurrentReadStatusRequest(revision),
+                  !handleReadStatusDenial(error) else { return }
+            errorHandler.handle(
+                error,
+                context: ErrorContext(feature: "Notice", action: "prefetchReadStaticsIfNeeded")
+            )
+        }
     }
 
     /// 공지 열람 현황 데이터 로드 (통계 + 상세)
@@ -98,16 +66,16 @@ extension NoticeDetailViewModel {
             if readStatics == nil {
                 isReadStaticsLoading = true
                 let statistics = try await noticeUseCase.getReadStatics(noticeId: noticeID)
-                guard revision == readStatusRevision else { return }
+                guard isCurrentReadStatusRequest(revision) else { return }
                 readStatics = statistics
                 hasPrefetchedReadStatics = true
                 isReadStaticsLoading = false
             }
 
             let confirmedResponse = try await fetchReadStatusPage(cursorId: 0, status: .confirmed)
-            guard revision == readStatusRevision else { return }
+            guard isCurrentReadStatusRequest(revision) else { return }
             let unconfirmedResponse = try await fetchReadStatusPage(cursorId: 0, status: .unconfirmed)
-            guard revision == readStatusRevision else { return }
+            guard isCurrentReadStatusRequest(revision) else { return }
 
             let confirmedUsers = confirmedResponse.users
             let unconfirmedUsers = unconfirmedResponse.users
@@ -125,38 +93,17 @@ extension NoticeDetailViewModel {
                 )
             )
 
-        } catch let error as RepositoryError {
-            guard revision == readStatusRevision else { return }
-            isReadStaticsLoading = false
-            readStatics = nil
-            readStatusState = .failed(.repository(error))
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "fetchReadStatus")
-            )
-        } catch let error as DomainError {
-            guard revision == readStatusRevision else { return }
-            isReadStaticsLoading = false
-            readStatics = nil
-            readStatusState = .failed(.domain(error))
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "fetchReadStatus")
-            )
-        } catch let error as NetworkError {
-            guard revision == readStatusRevision else { return }
-            isReadStaticsLoading = false
-            readStatics = nil
-            readStatusState = .failed(.network(error))
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "fetchReadStatus")
-            )
         } catch {
-            guard revision == readStatusRevision else { return }
+            guard isCurrentReadStatusRequest(revision),
+                  !handleReadStatusDenial(error) else { return }
             isReadStaticsLoading = false
+            hasPrefetchedReadStatics = false
             readStatics = nil
-            readStatusState = .failed(.unknown(message: error.localizedDescription))
+            if let domainError = error as? DomainError {
+                readStatusState = .failed(.domain(domainError))
+            } else {
+                readStatusState = .failed(AppError.from(error))
+            }
             errorHandler.handle(
                 error,
                 context: ErrorContext(feature: "Notice", action: "fetchReadStatus")
@@ -178,7 +125,7 @@ extension NoticeDetailViewModel {
     /// 무한 스크롤 방식으로 리스트 끝 근처 아이템이 표시될 때 자동 호출됩니다.
     @MainActor
     public func loadMoreReadStatusIfNeeded(currentItem: ReadStatusUser) async {
-        guard let current = readStatusState.value else { return }
+        guard canViewReadStatus, let current = readStatusState.value else { return }
         let requestedTab = selectedReadTab
         guard !loadingReadStatusTabs.contains(requestedTab) else { return }
         let revision = readStatusRevision
@@ -208,7 +155,7 @@ extension NoticeDetailViewModel {
                 status: requestedTab
             )
 
-            guard revision == readStatusRevision,
+            guard isCurrentReadStatusRequest(revision),
                   var current = readStatusState.value else { return }
             let appendedUsers = response.users
 
@@ -234,20 +181,13 @@ extension NoticeDetailViewModel {
             }
 
             readStatusState = .loaded(current)
-        } catch let error as RepositoryError {
-            guard revision == readStatusRevision else { return }
-            errorHandler.handle(
-                error,
-                context: ErrorContext(feature: "Notice", action: "loadMoreReadStatusIfNeeded")
-            )
-            // 페이징 실패는 기존 데이터를 유지합니다.
         } catch {
-            guard revision == readStatusRevision else { return }
+            guard isCurrentReadStatusRequest(revision),
+                  !handleReadStatusDenial(error) else { return }
             errorHandler.handle(
                 error,
                 context: ErrorContext(feature: "Notice", action: "loadMoreReadStatusIfNeeded")
             )
-            // 페이징 실패는 기존 데이터를 유지합니다.
         }
     }
 
@@ -259,7 +199,7 @@ extension NoticeDetailViewModel {
     // MARK: - Read Status Helper
 
     /// 읽음/안읽음 상세 목록 페이지를 조회합니다.
-    public func fetchReadStatusPage(
+    private func fetchReadStatusPage(
         cursorId: Int,
         status: ReadStatusTab
     ) async throws -> NoticeReadStatusPage {
@@ -273,13 +213,35 @@ extension NoticeDetailViewModel {
     }
 
     /// 커서 페이지네이션 상태를 초기화합니다.
-    public func resetReadStatusPagination() {
+    private func resetReadStatusPagination() {
         readStatusRevision += 1
+        isReadStaticsLoading = false
         readNextCursor = nil
         unreadNextCursor = nil
         hasNextReadPage = false
         hasNextUnreadPage = false
         loadingReadStatusTabs.removeAll()
+    }
+
+    func clearReadStatus() {
+        resetReadStatusPagination()
+        showReadStatusSheet = false
+        readStatusState = .idle
+        readStatics = nil
+        hasPrefetchedReadStatics = false
+    }
+
+    private func isCurrentReadStatusRequest(_ revision: Int) -> Bool {
+        revision == readStatusRevision && canViewReadStatus && !Task.isCancelled
+    }
+
+    private func handleReadStatusDenial(_ error: Error) -> Bool {
+        guard case .network(.requestFailed(statusCode: 403, data: _)) = AppError.from(error) else {
+            return false
+        }
+        readStatusDenied = true
+        clearReadStatus()
+        return true
     }
 
     /// 무한 스크롤 트리거 여부를 판단합니다.

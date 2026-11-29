@@ -36,6 +36,25 @@ struct NoticeWriteContractTests {
                 as? [String: Any])
         #expect(json["mustRead"] as? Bool == mustRead)
     }
+    @Test(arguments: [true, false, nil] as [Bool?])
+    func detailUsesOnlyPublishedNotificationSetting(_ shouldNotify: Bool?) throws {
+        let notification = shouldNotify.map { ",\"shouldNotify\":\($0)" } ?? ""
+        let mustRead = shouldNotify != true
+        let json = """
+        {"id":"1","viewCount":"0","mustRead":\(mustRead),"shouldSendNotification":true\(notification)}
+        """
+        let detail = try JSONDecoder().decode(NoticeDetailDTO.self, from: Data(json.utf8))
+            .toDomain()
+        #expect(detail.shouldNotify == shouldNotify)
+        #expect(detail.isMustRead == mustRead)
+
+        let patch = UpdateNoticeRequestDTO(title: "edited", content: "edited", mustRead: mustRead)
+        let body = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(patch)) as? [String: Any]
+        )
+        #expect(body["shouldNotify"] == nil)
+    }
+
     @Test func listPreservesMustRead() throws {
         let data = Data(
             #"""

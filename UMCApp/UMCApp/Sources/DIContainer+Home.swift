@@ -16,6 +16,16 @@ import SwiftData
 extension DIContainer {
     /// - Parameter modelContext: 기수 매핑 로컬 저장소(SwiftData)에 주입할 컨텍스트.
     func registerHomeDependencies(modelContext: ModelContext) {
+        register(NotificationArchiveRepositoryProtocol.self) {
+            NotificationArchiveRepository(
+                adapter: self.resolve(MoyaNetworkAdapter.self)
+            )
+        }
+        register(FetchNotificationArchiveUseCase.self) {
+            FetchNotificationArchiveUseCase(
+                repository: self.resolve(NotificationArchiveRepositoryProtocol.self)
+            )
+        }
         register(ChallengerGenRepositoryProtocol.self) {
             ChallengerGenRepository(modelContext: modelContext)
         }

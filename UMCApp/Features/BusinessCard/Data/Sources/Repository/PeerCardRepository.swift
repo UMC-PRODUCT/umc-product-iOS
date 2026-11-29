@@ -12,7 +12,7 @@ import CoreDomain
 import UMCFoundation
 import BusinessCardDomain
 
-/// 상대 명함 조회 저장소 — QR 딥링크(`umc://card/{memberId}`) 스캔 전용.
+/// QR 딥링크 명함 복원과 받은 명함의 공개 정보 조회 저장소.
 ///
 /// 서버는 `/member/me`와 `/member/profile/{memberId}`에 **같은 응답 스키마**를 쓰고,
 /// 타인 경로만 `toPublic()`으로 email·상벌점을 지운다. 그래서 내 명함이 쓰는 변환 체인
@@ -44,15 +44,32 @@ public final class PeerCardRepository: PeerCardRepositoryProtocol, @unchecked Se
     // MARK: - Function
 
     public func fetchCard(memberId: String) async throws -> MyCard {
-        guard !memberId.isEmpty else {
-            throw BusinessCardError.invalidCardLink
-        }
+        let dto: MemberProfileResponseDTO = try await fetchProfile(memberId: memberId)
+        return try dto.toDomain().toMyCard()
+    }
 
+    public func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields {
+        let dto: PeerCardPublicFieldsDTO = try await fetchProfile(memberId: memberId)
+        guard dto.id == memberId else { throw BusinessCardError.invalidCardLink }
+        let links: [CardLinkType: String?] = [
+            .github: dto.profile?.github,
+            .linkedIn: dto.profile?.linkedIn,
+            .blog: dto.profile?.blog,
+            .instagram: dto.profile?.instagram,
+            .personal: dto.profile?.personal,
+        ]
+        return PeerCardPublicFields(
+            avatarURL: dto.profileImageLink,
+            links: links.compactMapValues { $0 }
+        )
+    }
+
+    private func fetchProfile<T: Codable>(memberId: String) async throws -> T {
+        guard !memberId.isEmpty else { throw BusinessCardError.invalidCardLink }
         let response = try await networkRequesting.request(
             BusinessCardRouter.getMemberProfile(memberId: memberId)
         )
-        let dto: MemberProfileResponseDTO = try decodeAbsorbingWrapper(from: response.data)
-        return try dto.toDomain().toMyCard()
+        return try decodeAbsorbingWrapper(from: response.data)
     }
 
     // MARK: - Private Function
@@ -64,5 +81,22 @@ public final class PeerCardRepository: PeerCardRepositoryProtocol, @unchecked Se
             return result
         }
         return try decoder.decode(T.self, from: data)
+    }
+}
+
+private struct PeerCardPublicFieldsDTO: Codable {
+    let id: String
+    let profileImageLink: String?
+    let profile: MemberProfileExternalLinksDTO?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, profileImageLink, profile
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeFlexibleString(forKey: .id)
+        profileImageLink = try container.decodeIfPresent(String.self, forKey: .profileImageLink)
+        profile = try container.decodeIfPresent(MemberProfileExternalLinksDTO.self, forKey: .profile)
     }
 }

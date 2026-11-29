@@ -12,6 +12,10 @@ final class MockPeerCardRepository: PeerCardRepositoryProtocol, @unchecked Senda
     var fetchCardResult: Result<MyCard, Error> = .failure(MockError.notStubbed)
     private(set) var requestedMemberIds: [String] = []
 
+    func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields {
+        throw BusinessCardError.invalidCardLink
+    }
+
     func fetchCard(memberId: String) async throws -> MyCard {
         requestedMemberIds.append(memberId)
         return try fetchCardResult.get()

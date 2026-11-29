@@ -76,7 +76,8 @@ public struct BusinessCardRoutingView: View {
                     card: card,
                     deleteReceivedCard: provider.deleteReceivedCardUseCase,
                     updateExchangeContext: provider.updateExchangeContextUseCase,
-                    errorHandler: errorHandler
+                    errorHandler: errorHandler,
+                    fetchPeerCard: provider.fetchPeerCardUseCase
                 )
             )
         }

@@ -8,6 +8,7 @@
 import SwiftUI
 import UMCFoundation
 import CoreDI
+import CoreRouting
 import CoreDesignSystem
 import CoreUIComponents
 import NoticeDomain
@@ -19,6 +20,8 @@ public struct NoticeDetailView: View {
 
     // MARK: - Property
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppStorageKey.memberId) private var memberId: String = ""
+    @Environment(\.closeDetailRoot) private var closeDetailRoot
     @State private var viewModel: NoticeDetailViewModel
     @State private var isReadStatusBarCollapsed: Bool = false
     @State private var isRetryingNoticeDetail: Bool = false
@@ -86,14 +89,18 @@ public struct NoticeDetailView: View {
                     "screen_class": "NoticeDetailView"
                 ])
             }
-            .task { await onTask() }
+            .task(id: NoticeSessionContext(
+                container: viewModel.container, memberId: Int(memberId) ?? 0
+            )) {
+                await onTask()
+            }
     }
 
     // MARK: - Content
 
     @ViewBuilder
     private var content: some View {
-        switch viewModel.noticeState {
+        switch viewModel.visibleNoticeState {
         case .idle, .loading:
             CoreUIComponents.Progress()
         case .loaded(let noticeDetail):
@@ -121,7 +128,7 @@ public struct NoticeDetailView: View {
         guard !isRetryingNoticeDetail else { return }
         isRetryingNoticeDetail = true
         defer { isRetryingNoticeDetail = false }
-        await viewModel.fetchNoticeDetail()
+        await onTask()
     }
 
     /// 공지 상세 데이터가 로드된 상태의 스크롤 본문
@@ -344,7 +351,8 @@ public struct NoticeDetailView: View {
                 confirmedCount: Int(viewModel.confirmedCount) ?? 0,
                 totalCount: viewModel.totalCount,
                 readRate: viewModel.readRate,
-                isLoading: viewModel.readStatics == nil
+                isLoading: viewModel.isReadStaticsLoading,
+                hasStatistics: viewModel.readStatics != nil
             ) {
                 viewModel.openReadStatusSheet()
             }
@@ -420,11 +428,12 @@ public struct NoticeDetailView: View {
 
         async let detailTask: Void = viewModel.fetchNoticeDetail()
         async let permissionTask: Void = viewModel.fetchNoticePermission()
-        async let markAsReadTask = viewModel.markAsReadIfNeeded()
-
         await detailTask
+        guard viewModel.detailSession == viewModel.sessionContext, !Task.isCancelled else {
+            return
+        }
+        _ = await viewModel.markAsReadIfNeeded()
         await permissionTask
-        _ = await markAsReadTask
         // statics는 markAsRead 완료 후 순차 조회하여 서버 반영값을 정확히 수신
         await viewModel.prefetchReadStaticsIfNeeded()
     }
@@ -455,7 +464,8 @@ public struct NoticeDetailView: View {
     /// 현재 상세 모델을 우선 사용하고, 이미지 메타데이터가 비어있을 때만 1회 보강 조회 후 수정 화면으로 진입합니다.
     @MainActor
     private func openEditorUsingCurrentOrHydratedDetail() async {
-        guard var notice = currentNotice else { return }
+        guard var notice = currentNotice, viewModel.canEditNotice else { return }
+        let session = viewModel.sessionContext
 
         // 디버그/요약 모델 경로에서 이미지 메타데이터(id)가 비어있으면
         // 에디터에서 기존 이미지를 복원할 수 없으므로 보강 조회를 수행합니다.
@@ -464,7 +474,10 @@ public struct NoticeDetailView: View {
 
         if needsImageHydration {
             do {
-                let hydrated = try await viewModel.noticeUseCase.getDetailNotice(noticeId: viewModel.noticeID)
+                let hydrated = try await viewModel.noticeUseCase.getDetailNotice(
+                    noticeId: viewModel.noticeID
+                )
+                guard session == viewModel.sessionContext, !Task.isCancelled else { return }
                 notice = hydrated
                 viewModel.noticeState = .loaded(hydrated)
             } catch {
@@ -473,7 +486,8 @@ public struct NoticeDetailView: View {
         }
 
         let noticeID = notice.id
-        guard (!noticeID.isEmpty && noticeID != "0") else { return }
+        guard session == viewModel.sessionContext, viewModel.canEditNotice,
+              !noticeID.isEmpty, noticeID != "0", !Task.isCancelled else { return }
 
         let editMode = NoticeEditorMode.edit(noticeId: noticeID, notice: notice)
         onEditRequested(editMode)
@@ -492,7 +506,7 @@ public struct NoticeDetailView: View {
 
     /// 삭제 확인 시 상세 화면을 즉시 닫습니다.
     private func closeDetailScreenImmediately() {
-        dismiss()
+        closeDetailRoot(or: dismiss)
     }
 
     /// 수정/삭제 권한 없음 안내
@@ -512,7 +526,7 @@ public struct NoticeDetailView: View {
 
     /// 현재 로드된 공지 상세 데이터 (loaded 상태일 때만 존재)
     private var currentNotice: NoticeDetail? {
-        viewModel.noticeState.value
+        viewModel.visibleNoticeState.value
     }
 
     /// 상세 로드 실패/로딩 상태에서는 하단 수신 확인 inset을 숨깁니다.

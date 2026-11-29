@@ -20,6 +20,17 @@ private func decode(_ json: String) throws -> AppConfigResponseDTO {
 
 @Suite("AppConfigResponseDTO — 원격 설정 파일 디코딩")
 struct AppConfigResponseDTOTests {
+    @Test func expandedNoticePolicyRequiresAnExplicitHostInSupportedConfig() throws {
+        let missing = try decode(#"{"version":1}"#)
+        let enabled = try decode(#"{"version":1,"expandedNoticeWritePolicyHosts":["dev.example.com"]}"#)
+        let unsupported = try decode(#"{"version":2,"expandedNoticeWritePolicyHosts":["dev.example.com"]}"#)
+        #expect(!missing.isExpandedNoticeWritePolicyEnabled(forHost: "dev.example.com"))
+        #expect(enabled.isExpandedNoticeWritePolicyEnabled(forHost: "dev.example.com"))
+        #expect(!enabled.isExpandedNoticeWritePolicyEnabled(forHost: "prod.example.com"))
+        #expect(!unsupported.isExpandedNoticeWritePolicyEnabled(forHost: "dev.example.com"))
+    }
+
+
 
     @Test("문자열 버전도 읽고, 모르는 모양은 unknown으로 받는다")
     func decodesStringVersionAndUnknownTemplate() throws {

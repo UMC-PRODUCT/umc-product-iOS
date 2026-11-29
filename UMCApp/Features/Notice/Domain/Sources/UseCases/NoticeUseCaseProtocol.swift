@@ -98,6 +98,7 @@ public protocol NoticeUseCaseProtocol {
     ///   - noticeId: 공지 ID
     ///   - targetIds: 대상 사용자 ID 목록
     func sendReminder(noticeId: String, targetIds: [String]) async throws
+    func sendReminderToAllUnread(noticeId: String) async throws
     
     // MARK: - 공지 수정 (PATCH)
     
@@ -118,6 +119,9 @@ public protocol NoticeUseCaseProtocol {
     ///   - noticeId: 공지 ID
     ///   - links: 수정할 링크 목록 (전체 교체)
     /// - Returns: 수정된 공지 상세 정보
+    func replaceNoticeLinks(noticeId: String, links: [String]) async throws
+    func replaceNoticeImages(noticeId: String, imageIds: [String]) async throws
+
     func updateLinks(
         noticeId: String,
         links: [String]
@@ -193,4 +197,15 @@ public protocol NoticeUseCaseProtocol {
     /// 공지사항에 연결된 투표 삭제
     /// - Parameter noticeId: 공지 ID
     func deleteVote(noticeId: String) async throws
+}
+
+
+public extension NoticeUseCaseProtocol {
+    func replaceNoticeLinks(noticeId: String, links: [String]) async throws {
+        _ = try await updateLinks(noticeId: noticeId, links: links)
+    }
+
+    func replaceNoticeImages(noticeId: String, imageIds: [String]) async throws {
+        _ = try await updateImages(noticeId: noticeId, imageIds: imageIds)
+    }
 }

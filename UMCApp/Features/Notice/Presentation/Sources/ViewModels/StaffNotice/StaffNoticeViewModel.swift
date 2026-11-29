@@ -22,7 +22,10 @@ final class StaffNoticeViewModel {
 
     // MARK: - Property
 
-    private let container: DIContainer
+    let container: DIContainer
+    private var loadedSession: NoticeSessionContext?
+    private var currentSession: NoticeSessionContext { NoticeSessionContext(container: container) }
+    var isCurrentSession: Bool { loadedSession == currentSession }
 
     private var noticeUseCase: NoticeUseCaseProtocol {
         container.resolve(NoticeUseCaseProtocol.self)
@@ -35,6 +38,21 @@ final class StaffNoticeViewModel {
     private(set) var memberRole: ManagementTeam?
     private(set) var schoolId: String = ""
     private(set) var gisuId: String = ""
+    private(set) var roles: [ProfileRole] = []
+    private(set) var selectedRoleID: String?
+    private var roleLoadID = UUID()
+    private var selectedRole: ProfileRole? {
+        roles.first { $0.id == selectedRoleID }
+    }
+
+    private var querySchoolID: String? {
+        guard let selectedRole else { return schoolId }
+        switch selectedRole.organizationType {
+        case .school: return selectedRole.organizationId
+        case .chapter: return nil
+        case .central: return schoolId
+        }
+    }
 
     private(set) var accessibleTabs: [StaffNoticeTab] = []
     var selectedTab: StaffNoticeTab?
@@ -47,8 +65,11 @@ final class StaffNoticeViewModel {
     }
 
     var availableScopes: [Scope] {
-        guard selectedTab != .centralMember, memberRole != .chapterPresident,
-              !schoolId.isEmpty, schoolId != "0" else { return [.central] }
+        let queryRole = selectedRole?.roleType ?? memberRole
+        guard selectedTab != .centralMember, queryRole != .chapterPresident,
+              let querySchoolID, !querySchoolID.isEmpty, querySchoolID != "0" else {
+            return [.central]
+        }
         return [.central, .school]
     }
 
@@ -87,13 +108,69 @@ final class StaffNoticeViewModel {
         schoolId: String,
         gisuId: String
     ) {
-        self.memberRole = ManagementTeam(rawValue: memberRoleRawValue)
+        let session = currentSession
+        let role = ManagementTeam(rawValue: memberRoleRawValue)
+        guard loadedSession != session || memberRole != role
+            || self.schoolId != schoolId || self.gisuId != gisuId else { return }
+        loadedSession = session
+        tabSwitchTask?.cancel()
+        roleLoadID = UUID()
+        roles = []
+        selectedRoleID = nil
+        selectedScope = .central
+        isSearchMode = false
+        searchQuery = ""
+        hasNoAccessFromServer = false
+        noticeItems = .idle
+        self.memberRole = role
         self.schoolId = schoolId
         self.gisuId = gisuId
-        self.accessibleTabs = StaffNoticeTab.accessibleTabs(for: memberRole)
         requestID = UUID()
         pagingState.reset()
+        updateAccessibleTabs()
+    }
 
+    @MainActor
+    func loadActiveRoles() async {
+        let loadID = roleLoadID
+        guard let repository = container.resolveIfRegistered(ActiveMemberRolesRepository.self),
+              let activeRoles = try? await repository.fetchActiveMemberRoles(),
+              loadID == roleLoadID, isCurrentSession, !Task.isCancelled else { return }
+        applyActiveRoles(activeRoles)
+    }
+
+    func applyActiveRoles(_ activeRoles: [ProfileRole]) {
+        let previousRoleID = selectedRoleID
+        roles = activeRoles.filter {
+            $0.gisuId == gisuId && !$0.id.isEmpty
+                && !StaffNoticeTab.accessibleTabs(for: $0.roleType).isEmpty
+        }
+        if !roles.contains(where: { $0.id == selectedRoleID }) {
+            selectedRoleID = memberRole == .superAdmin ? nil : (
+                roles.first { $0.roleType == memberRole }
+                    ?? roles.max { $0.roleType < $1.roleType }
+            )?.id
+        }
+        updateAccessibleTabs()
+        if previousRoleID != selectedRoleID {
+            requestID = UUID()
+            pagingState.reset()
+            noticeItems = .loading
+        }
+    }
+
+    func selectRole(_ roleID: String?) {
+        guard roleID != selectedRoleID else { return }
+        guard roles.contains(where: { $0.id == roleID })
+            || (roleID == nil && memberRole == .superAdmin) else { return }
+        selectedRoleID = roleID
+        selectedScope = .central
+        updateAccessibleTabs()
+        reloadSelection()
+    }
+
+    private func updateAccessibleTabs() {
+        accessibleTabs = StaffNoticeTab.accessibleTabs(for: selectedRole?.roleType ?? memberRole)
         if let selectedTab, !accessibleTabs.contains(selectedTab) {
             self.selectedTab = accessibleTabs.first
         } else if selectedTab == nil {
@@ -205,7 +282,7 @@ final class StaffNoticeViewModel {
         tab: StaffNoticeTab,
         requestAction: (NoticeListRequest) async throws -> NoticePage
     ) async {
-        guard !Task.isCancelled else { return }
+        guard isCurrentSession, !Task.isCancelled else { return }
         if page == 0 {
             requestID = UUID()
             pagingState.reset()
@@ -224,32 +301,32 @@ final class StaffNoticeViewModel {
         do {
             let response = try await requestAction(request)
             try Task.checkCancellation()
-            guard currentRequestID == requestID else { return }
+            guard currentRequestID == requestID, isCurrentSession else { return }
             applyPagedResponse(response, page: page)
         } catch is CancellationError {
-            guard currentRequestID == requestID else { return }
+            guard currentRequestID == requestID, isCurrentSession else { return }
             handleCancelledFetch(page: page, previousState: previousState)
         } catch let error as NSError where error.domain == NSURLErrorDomain
             && error.code == NSURLErrorCancelled {
-            guard currentRequestID == requestID else { return }
+            guard currentRequestID == requestID, isCurrentSession else { return }
             handleCancelledFetch(page: page, previousState: previousState)
         } catch let error as RepositoryError {
-            guard currentRequestID == requestID else { return }
+            guard currentRequestID == requestID, isCurrentSession else { return }
             handleFetchError(
                 .repository(error), page: page, action: "staffFetchNotices", failure: error
             )
         } catch let error as DomainError {
-            guard currentRequestID == requestID else { return }
+            guard currentRequestID == requestID, isCurrentSession else { return }
             handleFetchError(
                 .domain(error), page: page, action: "staffFetchNotices", failure: error
             )
         } catch let error as NetworkError {
-            guard currentRequestID == requestID else { return }
+            guard currentRequestID == requestID, isCurrentSession else { return }
             handleFetchError(
                 .network(error), page: page, action: "staffFetchNotices", failure: error
             )
         } catch {
-            guard currentRequestID == requestID else { return }
+            guard currentRequestID == requestID, isCurrentSession else { return }
             handleFetchError(
                 .unknown(message: error.localizedDescription),
                 page: page,
@@ -261,7 +338,7 @@ final class StaffNoticeViewModel {
 
     private func buildRequest(tab: StaffNoticeTab, page: Int) -> NoticeListRequest {
         let resolvedSchoolId = selectedScope == .school && availableScopes.contains(.school)
-            ? schoolId : nil
+            ? querySchoolID : nil
 
         return NoticeListRequest(
             gisuId: gisuId,
@@ -269,6 +346,7 @@ final class StaffNoticeViewModel {
             schoolId: resolvedSchoolId,
             part: nil,
             noticeTab: tab.rawValue,
+            challengerRoleId: selectedRoleID,
             page: page,
             size: Pagination.pageSize,
             sort: Pagination.sort

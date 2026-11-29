@@ -32,22 +32,27 @@ public struct NoticeReadStatusSheet: View {
     public var body: some View {
         NavigationStack {
             Group {
-                switch viewModel.readStatusState {
-                case .idle, .loading:
+                if viewModel.canViewReadStatus {
+                    switch viewModel.readStatusState {
+                    case .idle, .loading:
+                        loadingSection
+                    case .loaded where viewModel.filteredReadStatusUsers.isEmpty
+                        && !viewModel.isLoadingMoreReadStatus:
+                        ContentUnavailableView(
+                            viewModel.selectedReadTab == .confirmed
+                                ? "공지를 확인한 멤버가 없어요" : "공지를 확인하지 않은 멤버가 없어요",
+                            systemImage: "person.2"
+                        )
+                    case .loaded:
+                        userListSection
+                    case .failed(let error):
+                        failedSection(error: error)
+                    }
+                } else {
                     loadingSection
-                case .loaded where viewModel.filteredReadStatusUsers.isEmpty
-                    && !viewModel.isLoadingMoreReadStatus:
-                    ContentUnavailableView(
-                        viewModel.selectedReadTab == .confirmed
-                            ? "공지를 확인한 멤버가 없어요" : "공지를 확인하지 않은 멤버가 없어요",
-                        systemImage: "person.2"
-                    )
-                case .loaded:
-                    userListSection
-                case .failed(let error):
-                    failedSection(error: error)
                 }
             }
+            .alertPrompt(item: $viewModel.reminderPrompt)
             .navigation(naviTitle: NavigationTitle.Notice.readStatus, displayMode: .inline)
             .toolbar {
                 ToolBarCollection.CloseBtn()
@@ -71,7 +76,7 @@ public struct NoticeReadStatusSheet: View {
             .safeAreaBar(edge: .bottom, alignment: .trailing) {
                 if isLoadedState {
                     GlassEffectContainer {
-                        if viewModel.selectedReadTab == .unconfirmed {
+                        if viewModel.selectedReadTab == .unconfirmed, viewModel.canSendReminders {
                             reAlarmSection
                                 .padding(.top, DefaultSpacing.spacing8)
                         }
@@ -85,7 +90,7 @@ public struct NoticeReadStatusSheet: View {
 
     /// 열람 현황이 정상 로드된 상태인지 여부
     private var isLoadedState: Bool {
-        viewModel.readStatusState.value != nil
+        viewModel.canViewReadStatus && viewModel.readStatusState.value != nil
     }
 
     /// 로딩 상태 섹션
@@ -191,13 +196,14 @@ public struct NoticeReadStatusSheet: View {
                 await viewModel.loadMoreReadStatusIfNeeded(currentItem: user)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if viewModel.selectedReadTab == .unconfirmed {
+                if viewModel.selectedReadTab == .unconfirmed, viewModel.canSendReminders {
                     Button {
                         sendSingleReminder(to: user)
                     } label: {
                         Label("재알림", systemImage: "arrow.trianglehead.clockwise")
                     }
                     .tint(.green)
+                    .disabled(viewModel.isSendingReminder)
                 }
             }
     }
@@ -212,7 +218,7 @@ public struct NoticeReadStatusSheet: View {
             }
         }) {
             Label {
-                Text("재알림 보내기")
+                Text("미확인자 전체 재알림")
             } icon: {
                 Image(systemName: "arrow.trianglehead.clockwise")
                     .symbolEffect(.rotate, value: rotationTrigger)
@@ -225,6 +231,8 @@ public struct NoticeReadStatusSheet: View {
                     .fill(Color.teal400)
             }
         }
+        .disabled(viewModel.isSendingReminder)
+        .accessibilityHint("현재 필터와 관계없이 공지를 확인하지 않은 모든 대상에게 요청해요")
         .padding(.horizontal, DefaultConstant.defaultSafeHorizon)
     }
 

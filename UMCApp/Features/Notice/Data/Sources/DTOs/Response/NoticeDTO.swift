@@ -132,6 +132,7 @@ public struct NoticeTargetInfoDTO: Codable {
     public let chapterName: String?
     public let schoolName: String?
     public let targetParts: [UMCPartType]?
+    public let targetNoticeTab: String?
 
     private enum CodingKeys: String, CodingKey {
         case targetGisu
@@ -143,6 +144,7 @@ public struct NoticeTargetInfoDTO: Codable {
         case chapterName
         case schoolName
         case targetParts
+        case targetNoticeTab
     }
 
     public init(
@@ -154,7 +156,8 @@ public struct NoticeTargetInfoDTO: Codable {
         targetSchoolName: String? = nil,
         chapterName: String? = nil,
         schoolName: String? = nil,
-        targetParts: [UMCPartType]?
+        targetParts: [UMCPartType]?,
+        targetNoticeTab: String? = nil
     ) {
         self.targetGisu = targetGisu
         self.targetGisuId = targetGisuId
@@ -165,6 +168,7 @@ public struct NoticeTargetInfoDTO: Codable {
         self.chapterName = chapterName
         self.schoolName = schoolName
         self.targetParts = targetParts
+        self.targetNoticeTab = targetNoticeTab
     }
 
     public init(from decoder: Decoder) throws {
@@ -178,6 +182,7 @@ public struct NoticeTargetInfoDTO: Codable {
         chapterName = container.decodeFlexibleStringOrNil(forKey: .chapterName)
         schoolName = container.decodeFlexibleStringOrNil(forKey: .schoolName)
         targetParts = try container.decodeIfPresent([UMCPartType].self, forKey: .targetParts)
+        targetNoticeTab = try container.decodeIfPresent(String.self, forKey: .targetNoticeTab)
     }
 
     public var resolvedChapterName: String? {

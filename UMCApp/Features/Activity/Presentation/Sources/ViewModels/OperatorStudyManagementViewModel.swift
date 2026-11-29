@@ -55,6 +55,7 @@ final class OperatorStudyManagementViewModel {
     ///
     /// 일정 등록 권한(담당 멘토 여부) 판정에만 쓴다.
     private let challengerIdProvider: () -> String?
+    private let memberIdProvider: () -> String?
 
     /// 기수 ID → 기수 값 역매핑 저장소 — 화면에 기수를 표시할 때만 쓴다.
     private let genRepository: ChallengerGenRepositoryProtocol?
@@ -100,6 +101,7 @@ final class OperatorStudyManagementViewModel {
 
     /// 스터디 그룹 상세 목록 다음 페이지 존재 여부
     private var studyGroupDetailsHasNext = false
+    private var isRefreshingGroupManagementData = false
 
     // MARK: - Initializer
 
@@ -115,13 +117,15 @@ final class OperatorStudyManagementViewModel {
         useCase: OperatorStudyManagementUseCaseProtocol,
         gisuIdProvider: @escaping () -> String? = { AppStorageKey.gisuIdString() },
         challengerIdProvider: @escaping () -> String? = { AppStorageKey.challengerIdString() },
-        genRepository: ChallengerGenRepositoryProtocol? = nil
+        genRepository: ChallengerGenRepositoryProtocol? = nil,
+        memberIdProvider: @escaping () -> String? = { AppStorageKey.memberIdString() }
     ) {
         self.errorHandler = errorHandler
         self.useCase = useCase
         self.gisuIdProvider = gisuIdProvider
         self.challengerIdProvider = challengerIdProvider
         self.genRepository = genRepository
+        self.memberIdProvider = memberIdProvider
     }
 
     // MARK: - Computed Property
@@ -158,7 +162,13 @@ final class OperatorStudyManagementViewModel {
         guard let challengerId = challengerIdProvider(), !challengerId.isEmpty else {
             return false
         }
-        return group.mentors.contains { $0.challengerID == challengerId }
+        return group.mentors.contains { mentor in
+            if let id = mentor.challengerID { return id == challengerId }
+            // 이전 서버는 멘토의 memberId만 준다. 현재 기수의 멘토 본인인지 확인한다.
+            guard let gisuId = group.gisuId, gisuId == currentGisuId,
+                  let memberId = memberIdProvider(), !memberId.isEmpty else { return false }
+            return mentor.memberID == memberId
+        }
     }
 
     /// 일정 등록 권한이 없을 때 안내 다이얼로그를 띄운다.
@@ -172,9 +182,22 @@ final class OperatorStudyManagementViewModel {
 
     // MARK: - Function (조회 / 페이지네이션)
 
-    /// 스터디 그룹 관리 탭 진입 시 그룹 목록 및 상세 조회
+    func fetchGroupManagementDataIfNeeded() async {
+        guard case .idle = studyGroupDetailsState, !isRefreshingGroupManagementData else { return }
+        await fetchGroupManagementData()
+    }
+
+    /// 스터디 그룹 목록의 첫 페이지를 조회하거나 실패한 조회를 다시 시도한다.
     func fetchGroupManagementData() async {
+        guard !isRefreshingGroupManagementData else { return }
+        if case .loading = studyGroupDetailsState { return }
+        let previousState = studyGroupDetailsState
         studyGroupDetailsState = .loading
+        defer {
+            if case .loading = studyGroupDetailsState {
+                studyGroupDetailsState = previousState
+            }
+        }
         isLoadingMoreStudyGroupDetails = false
         studyGroupDetailsNextCursor = nil
         studyGroupDetailsHasNext = false
@@ -184,19 +207,25 @@ final class OperatorStudyManagementViewModel {
                 cursor: nil,
                 size: Constants.groupManagementPageSize
             )
+            try Task.checkCancellation()
             studyGroupDetails = firstPage.content
             studyGroupDetailsNextCursor = firstPage.nextCursor
             studyGroupDetailsHasNext = firstPage.hasNext
             studyGroupDetailsState = .loaded(studyGroupDetails)
         } catch let error as AppError {
+            guard !Task.isCancelled else { return }
             studyGroupDetailsState = .failed(error)
         } catch let error as DomainError {
+            guard !Task.isCancelled else { return }
             studyGroupDetailsState = .failed(.domain(error))
         } catch let error as NetworkError {
+            guard !Task.isCancelled else { return }
             studyGroupDetailsState = .failed(.network(error))
         } catch let error as RepositoryError {
+            guard !Task.isCancelled else { return }
             studyGroupDetailsState = .failed(.repository(error))
         } catch {
+            guard !Task.isCancelled else { return }
             studyGroupDetailsState = .failed(.unknown(
                 message: "스터디 그룹 관리 데이터를 불러오지 못했습니다."
             ))
@@ -209,7 +238,7 @@ final class OperatorStudyManagementViewModel {
         guard case .loaded = studyGroupDetailsState else { return }
         guard studyGroupDetails.last?.id == currentGroupID else { return }
         guard studyGroupDetailsHasNext else { return }
-        guard !isLoadingMoreStudyGroupDetails else { return }
+        guard !isLoadingMoreStudyGroupDetails, !isRefreshingGroupManagementData else { return }
 
         isLoadingMoreStudyGroupDetails = true
         defer { isLoadingMoreStudyGroupDetails = false }
@@ -360,11 +389,19 @@ final class OperatorStudyManagementViewModel {
         )
 
         if failures.isEmpty {
+            guard let currentIndex = studyGroupDetails.firstIndex(
+                where: { $0.serverID == serverGroupId }
+            ) else {
+                resetMentorSelection()
+                return
+            }
+            let currentMentors = studyGroupDetails[currentIndex].mentors
             var seen = Set<String>()
-            studyGroupDetails[index].mentors = selectedMentors
+            studyGroupDetails[currentIndex].mentors = selectedMentors
                 .filter { seen.insert($0.memberId).inserted }
-                .map {
-                    studyGroupMember(from: $0, role: .leader)
+                .map { mentor in
+                    currentMentors.first { $0.memberID == mentor.memberId }
+                        ?? studyGroupMember(from: mentor, role: .leader)
                 }
         } else {
             presentAlert(
@@ -699,8 +736,11 @@ final class OperatorStudyManagementViewModel {
             Constants.groupManagementPageSize
         )
 
+        guard !isRefreshingGroupManagementData else { return }
+        isRefreshingGroupManagementData = true
         Task { [weak self] in
             guard let self else { return }
+            defer { isRefreshingGroupManagementData = false }
 
             do {
                 // 첫 페이지만 덮어써 뒤쪽 페이지를 잘라내던 문제를 방지한다.
@@ -719,8 +759,8 @@ final class OperatorStudyManagementViewModel {
                         guard seenServerIDs.insert(group.serverID).inserted else { continue }
                         restored.append(group)
                     }
+                    hasNext = page.hasNext && page.nextCursor != nil && page.nextCursor != cursor
                     cursor = page.nextCursor
-                    hasNext = page.hasNext
                 } while hasNext && restored.count < targetCount
 
                 self.studyGroupDetails = restored

@@ -14,6 +14,7 @@ public struct NoticeListRequest {
     public let schoolId: String?
     public let part: UMCPartType?
     public let noticeTab: String
+    public let challengerRoleId: String?
     public let page: Int
     public let size: Int
     public let sort: [String]
@@ -24,6 +25,7 @@ public struct NoticeListRequest {
         schoolId: String?,
         part: UMCPartType?,
         noticeTab: String = ManagementTeam.challenger.rawValue,
+        challengerRoleId: String? = nil,
         page: Int,
         size: Int,
         sort: [String]
@@ -33,6 +35,7 @@ public struct NoticeListRequest {
         self.schoolId = schoolId
         self.part = part
         self.noticeTab = noticeTab
+        self.challengerRoleId = challengerRoleId
         self.page = page
         self.size = size
         self.sort = sort

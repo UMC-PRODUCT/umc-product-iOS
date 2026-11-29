@@ -24,6 +24,7 @@ public struct NoticeEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(ErrorHandler.self) private var errorHandler
+    @AppStorage(AppStorageKey.memberId) private var memberId: String = ""
 
     /// 사용자 조직 타입 (중앙/지부/학교)
     @AppStorage(AppStorageKey.organizationType) private var organizationType: String = ""
@@ -115,6 +116,10 @@ public struct NoticeEditorView: View {
         } action: { newValue in
             scrollViewHeight = newValue
         }
+        .task(id: writePolicyContext) {
+            viewModel.resetChallengerWritePolicy()
+            await viewModel.loadChallengerWritePolicy()
+        }
         .onAppear {
             viewModel.modelContext = modelContext
             viewModel.restoreDailyTokenUsage()
@@ -127,6 +132,13 @@ public struct NoticeEditorView: View {
         .safeAreaBar(edge: .top, content: topSafeAreaContent)
         .safeAreaBar(edge: .bottom, alignment: .leading, content: bottomSafeAreaContent)
         .noticeEditorPresentations(viewModel: viewModel)
+    }
+
+    private var writePolicyContext: [AnyHashable] {
+        [
+            NoticeSessionContext(container: viewModel.container, memberId: Int(memberId) ?? 0),
+            memberRoleRaw,
+        ]
     }
 
     // MARK: - Content
@@ -182,6 +194,14 @@ public struct NoticeEditorView: View {
                 isHighlighted: viewModel.isSubCategoryHighlighted,
                 onTap: handleSubCategoryTap
             )
+        }
+        if case .edit(_, let notice) = viewModel.mode, let shouldNotify = notice.shouldNotify {
+            Label(
+                shouldNotify ? "게시 당시 알림 켜짐" : "게시 당시 알림 꺼짐",
+                systemImage: shouldNotify ? "bell.fill" : "bell.slash.fill"
+            )
+            .appFont(.footnote, color: Color.secondary)
+            .padding(.bottom, DefaultSpacing.spacing8)
         }
     }
 

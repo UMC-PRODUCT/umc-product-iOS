@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import CoreRouting
 import UIKit
 import PhotosUI
 import UMCFoundation
@@ -29,6 +30,7 @@ struct NoticeEditorBindings: ViewModifier {
     let selectedGisuId: String?
     let errorHandler: ErrorHandler
     let scrollProxy: ScrollViewProxy
+    @Environment(\.closeDetailRoot) private var closeDetailRoot
     let dismiss: DismissAction
 
     // MARK: - Constants
@@ -105,7 +107,7 @@ struct NoticeEditorBindings: ViewModifier {
     fileprivate func handleCreateStateChanged(_ state: Loadable<NoticeDetail>) {
         switch state {
         case .loaded:
-            dismiss()
+            closeDetailRoot(or: dismiss)
         case .idle, .loading, .failed:
             break
         }

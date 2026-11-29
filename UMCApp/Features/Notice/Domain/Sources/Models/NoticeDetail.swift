@@ -23,6 +23,8 @@ public struct NoticeDetail: Equatable, Identifiable, Hashable {
 
     /// 필독 여부
     public let isMustRead: Bool
+    public let shouldNotify: Bool?
+    public let noticeTab: String?
 
     /// 공지 제목
     public let title: String
@@ -120,6 +122,8 @@ public struct NoticeDetail: Equatable, Identifiable, Hashable {
         scope: NoticeScope,
         category: NoticeCategory,
         isMustRead: Bool,
+        shouldNotify: Bool? = nil,
+        noticeTab: String? = nil,
         title: String,
         content: String,
         authorID: String,
@@ -141,6 +145,8 @@ public struct NoticeDetail: Equatable, Identifiable, Hashable {
         self.scope = scope
         self.category = category
         self.isMustRead = isMustRead
+        self.shouldNotify = shouldNotify
+        self.noticeTab = noticeTab
         self.title = title
         self.content = content
         self.authorID = authorID

@@ -9,7 +9,6 @@ import CoreDI
 import CoreRouting
 import CoreUIComponents
 import SwiftUI
-import UIKit
 
 /// 마이페이지가 요청하는 명함 진입 지점.
 ///
@@ -44,7 +43,7 @@ public struct MyPageFeatureView<DetailRoot: View>: View {
     private let onOpenBusinessCard: (BusinessCardEntry) -> Void
     private let onOpenStudy: () -> Void
     private let onOpenProjects: () -> Void
-    private let detailRoot: (AnyView) -> DetailRoot
+    private let detailRoot: (AnyView, AnyHashable?) -> DetailRoot
 
     // MARK: - Init
 
@@ -58,7 +57,7 @@ public struct MyPageFeatureView<DetailRoot: View>: View {
         onOpenBusinessCard: @escaping (BusinessCardEntry) -> Void,
         onOpenStudy: @escaping () -> Void,
         onOpenProjects: @escaping () -> Void,
-        @ViewBuilder detailRoot: @escaping (AnyView) -> DetailRoot
+        @ViewBuilder detailRoot: @escaping (AnyView, AnyHashable?) -> DetailRoot
     ) {
         self.onOpenBusinessCard = onOpenBusinessCard
         self.onOpenStudy = onOpenStudy
@@ -82,26 +81,21 @@ public struct MyPageFeatureView<DetailRoot: View>: View {
 private struct MyPageSplitContent<DetailRoot: View>: View {
     @State private var viewModel: MyPageViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
-    @State private var replaceablePath: NavigationPath?
-    @State private var isOverviewSelected = false
     @Environment(PathStore.self) private var pathStore
     let container: DIContainer
     let onOpenBusinessCard: (BusinessCardEntry) -> Void
     let onOpenStudy: () -> Void
     let onOpenProjects: () -> Void
-    let detailRoot: (AnyView) -> DetailRoot
-    // iPhone은 한 번의 뒤로 가기로 메뉴에 복귀하는 단일 스택을 유지한다.
-    // 회전 중 스택 종류를 바꾸면 상세 화면의 편집 상태가 소실되므로 크기 클래스로 분기하지 않는다.
-    private let usesSplitNavigation = UIDevice.current.userInterfaceIdiom != .phone
+    let detailRoot: (AnyView, AnyHashable?) -> DetailRoot
+
+    private enum Overview: Hashable { case profile }
 
     init(
         container: DIContainer,
         onOpenBusinessCard: @escaping (BusinessCardEntry) -> Void,
         onOpenStudy: @escaping () -> Void,
         onOpenProjects: @escaping () -> Void,
-        @ViewBuilder detailRoot: @escaping (AnyView) -> DetailRoot
+        @ViewBuilder detailRoot: @escaping (AnyView, AnyHashable?) -> DetailRoot
     ) {
         self.container = container
         self.onOpenBusinessCard = onOpenBusinessCard
@@ -112,51 +106,33 @@ private struct MyPageSplitContent<DetailRoot: View>: View {
     }
 
     var body: some View {
-        Group {
-            if usesSplitNavigation {
-                splitContent
-            } else {
-                // iPhone에서는 메뉴 자체가 루트여야 한 번의 뒤로 가기로 복귀한다.
-                navigationStack(showsOverview: false)
-            }
-        }
-        .onChange(of: pathStore.depth(of: .mypage), initial: true) { _, depth in
-            compactColumn = depth == 0 && !isOverviewSelected ? .sidebar : .detail
-            if depth == 0 { replaceablePath = nil }
-        }
-    }
-
-    private var splitContent: some View {
-        NavigationSplitView(
-            columnVisibility: $columnVisibility,
-            preferredCompactColumn: $compactColumn
-        ) {
-            page(showsOverview: false)
-                .disabled(!canSelect)
-                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
-        } detail: {
-            navigationStack(showsOverview: true)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .onChange(of: horizontalSizeClass) { _, sizeClass in
-            if sizeClass == .regular { columnVisibility = .all }
-        }
-    }
-
-    private func navigationStack(showsOverview: Bool) -> some View {
-        NavigationStack(path: Binding(
-            get: { pathStore[.mypage] },
-            set: { pathStore[.mypage] = $0 }
-        )) {
-            detailRoot(AnyView(page(showsOverview: showsOverview)))
+        TabSplitView(.mypage) {
+            page(showsOverview: false).disabled(!canSelect)
+        } detail: { root in
+            detailRoot(AnyView(localDetail(root)), root)
                 .navigationDestination(for: MyPageDestination.self) { destination in
                     MyPageRoutingView(destination: destination, container: container)
+                        .environment(\.closeDetailRoot, CloseDetailRootAction())
                 }
         }
     }
 
+    @ViewBuilder
+    private func localDetail(_ root: AnyHashable?) -> some View {
+        if let destination = root?.base as? MyPageDestination {
+            MyPageRoutingView(destination: destination, container: container)
+                .id(destination)
+        } else {
+            page(showsOverview: true)
+        }
+    }
+
     private var canSelect: Bool {
-        MyPageSplitSelection.canReplace(path: pathStore[.mypage], knownReadOnlyPath: replaceablePath)
+        let root = pathStore.detailRoot(of: .mypage)
+        return MyPageSplitSelection.canReplace(
+            path: pathStore[.mypage],
+            root: root?.base is Overview ? nil : root
+        )
     }
 
     private func page(showsOverview: Bool) -> some View {
@@ -167,8 +143,7 @@ private struct MyPageSplitContent<DetailRoot: View>: View {
             onOpenProjects: { openExternal(onOpenProjects) },
             viewModel: viewModel,
             showsOverview: showsOverview,
-            // 분할 열 내부가 아닌 전체 화면 폭을 기준으로 iPhone 루트 명함을 유지한다.
-            showsSidebarCard: !usesSplitNavigation || horizontalSizeClass != .regular,
+            showsSidebarCard: horizontalSizeClass != .regular,
             onShowOverview: showOverview,
             onSelectDestination: select
         )
@@ -176,38 +151,28 @@ private struct MyPageSplitContent<DetailRoot: View>: View {
 
     private func showOverview() {
         guard canSelect else { return }
-        isOverviewSelected = true
-        pathStore[.mypage] = NavigationPath()
-        replaceablePath = nil
-        compactColumn = .detail
+        pathStore.replaceDetailRoot(Overview.profile, on: .mypage)
     }
 
     private func select(_ destination: MyPageDestination) {
         guard canSelect else { return }
-        isOverviewSelected = false
-        var path = NavigationPath()
-        path.append(destination)
-        replaceablePath = MyPageSplitSelection.isReadOnly(destination) ? path : nil
-        pathStore[.mypage] = path
-        compactColumn = .detail
+        pathStore.replaceDetailRoot(destination, on: .mypage)
     }
 
     private func openExternal(_ action: () -> Void) {
         guard canSelect else { return }
-        isOverviewSelected = false
-        pathStore[.mypage] = NavigationPath()
-        replaceablePath = nil
+        pathStore.popToRoot(.mypage)
         action()
-        compactColumn = .detail
     }
 }
 
 /// 편집·인증 및 알 수 없는 경로는 사이드바 선택으로 교체하지 않는다.
 enum MyPageSplitSelection {
-    static func canReplace(path: NavigationPath, knownReadOnlyPath: NavigationPath?) -> Bool {
-        guard !path.isEmpty else { return true }
-        guard let knownReadOnlyPath else { return false }
-        return path == knownReadOnlyPath
+    static func canReplace(path: NavigationPath, root: AnyHashable?) -> Bool {
+        guard path.isEmpty else { return false }
+        guard let root else { return true }
+        guard let destination = root.base as? MyPageDestination else { return false }
+        return isReadOnly(destination)
     }
 
     static func isReadOnly(_ destination: MyPageDestination) -> Bool {

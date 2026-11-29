@@ -215,6 +215,32 @@ public struct NoticeRepository: NoticeRepositoryProtocol {
         _ = try apiResponse.unwrap()
     }
     
+    public func sendReminderToAllUnread(noticeId: String) async throws {
+        do {
+            let response = try await adapter.request(
+                NoticeRouter.sendReminderToAllUnread(noticeId: noticeId)
+            )
+            if !response.data.isEmpty {
+                let envelope = try JSONDecoder().decode(
+                    APIResponse<EmptyResult>.self,
+                    from: response.data
+                )
+                _ = try envelope.unwrap()
+            }
+        } catch let error as NetworkError {
+            if case .requestFailed(let statusCode, let data) = error,
+               statusCode == 400 || statusCode == 429,
+               let data,
+               let envelope = try? JSONDecoder().decode(
+                   APIResponse<EmptyResult>.self,
+                   from: data
+               ) {
+                throw RepositoryError.serverError(code: envelope.code, message: envelope.message)
+            }
+            throw error
+        }
+    }
+
     /// 공지사항 읽음 처리
     public func readNotice(noticeId: String) async throws {
         let response = try await adapter.request(
@@ -284,6 +310,11 @@ public struct NoticeRepository: NoticeRepositoryProtocol {
     
     /// 공지사항 링크 수정 → NoticeDetail 반환
     public func updateLinks(noticeId: String, links: [String]) async throws -> NoticeDetail {
+        try await replaceNoticeLinks(noticeId: noticeId, links: links)
+        return try await getDetailNotice(noticeId: noticeId)
+    }
+
+    public func replaceNoticeLinks(noticeId: String, links: [String]) async throws {
         let response = try await adapter.request(
             NoticeRouter.updateLink(
                 noticeId: noticeId,
@@ -296,13 +327,15 @@ public struct NoticeRepository: NoticeRepositoryProtocol {
             from: response.data
         )
         _ = try apiResponse.unwrap()
-        
-        // 수정 후 상세 조회하여 최신 데이터 반환
-        return try await getDetailNotice(noticeId: noticeId)
     }
     
     /// 공지사항 이미지 수정 → NoticeDetail 반환
     public func updateImages(noticeId: String, imageIds: [String]) async throws -> NoticeDetail {
+        try await replaceNoticeImages(noticeId: noticeId, imageIds: imageIds)
+        return try await getDetailNotice(noticeId: noticeId)
+    }
+
+    public func replaceNoticeImages(noticeId: String, imageIds: [String]) async throws {
         let response = try await adapter.request(
             NoticeRouter.updateImage(
                 noticeId: noticeId,
@@ -315,9 +348,6 @@ public struct NoticeRepository: NoticeRepositoryProtocol {
             from: response.data
         )
         _ = try apiResponse.unwrap()
-        
-        // 수정 후 상세 조회하여 최신 데이터 반환
-        return try await getDetailNotice(noticeId: noticeId)
     }
     
     // MARK: - 공지 조회

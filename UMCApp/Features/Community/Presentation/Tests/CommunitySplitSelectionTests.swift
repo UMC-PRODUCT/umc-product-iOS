@@ -13,30 +13,21 @@ import Testing
 struct CommunitySplitSelectionTests {
     private let room = CommunityDestination.threadRoom(threadId: "room", title: "대화")
 
-    @Test("빈 경로와 현재 단일 채팅방만 교체할 수 있다")
-    func allowsRootAndKnownRoom() {
-        #expect(CommunitySplitSelection.canReplaceRoom(path: NavigationPath(), selectedRoom: nil))
-        var path = NavigationPath()
-        path.append(room)
-        #expect(CommunitySplitSelection.canReplaceRoom(path: path, selectedRoom: room))
-        #expect(!CommunitySplitSelection.canReplaceRoom(path: path, selectedRoom: nil))
+    @Test("빈 선택과 단일 채팅방만 교체할 수 있다")
+    func allowsNoSelectionAndRoom() {
+        let empty = NavigationPath()
+        #expect(CommunitySplitSelection.canReplaceRoom(path: empty, root: nil))
+        #expect(CommunitySplitSelection.canReplaceRoom(path: empty, root: AnyHashable(room)))
+        #expect(!CommunitySplitSelection.canReplaceRoom(path: empty, root: "other"))
     }
 
     @Test("새 스레드 초안과 채팅방 하위 경로를 보존한다")
     func preservesFormsAndNestedNavigation() {
-        var creation = NavigationPath()
-        creation.append(CommunityDestination.threadCreate)
-        #expect(!CommunitySplitSelection.canReplaceRoom(path: creation, selectedRoom: room))
+        #expect(!CommunitySplitSelection.canReplaceRoom(
+            path: NavigationPath(), root: AnyHashable(CommunityDestination.threadCreate)
+        ))
         var nested = NavigationPath()
-        nested.append(room)
         nested.append(CommunityDestination.threadMembers(threadId: "room"))
-        #expect(!CommunitySplitSelection.canReplaceRoom(path: nested, selectedRoom: room))
-    }
-
-    @Test("다른 딥링크 방을 모르는 상태에서 교체하지 않는다")
-    func preservesUnknownDeepLink() {
-        var path = NavigationPath()
-        path.append(CommunityDestination.threadRoom(threadId: "linked", title: ""))
-        #expect(!CommunitySplitSelection.canReplaceRoom(path: path, selectedRoom: room))
+        #expect(!CommunitySplitSelection.canReplaceRoom(path: nested, root: AnyHashable(room)))
     }
 }

@@ -24,4 +24,8 @@ public final class FetchPeerCardUseCase: FetchPeerCardUseCaseProtocol, @unchecke
     public func execute(memberId: String) async throws -> MyCard {
         try await repository.fetchCard(memberId: memberId)
     }
+
+    public func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields {
+        try await repository.fetchPublicFields(memberId: memberId)
+    }
 }

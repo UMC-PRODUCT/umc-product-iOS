@@ -27,9 +27,7 @@ private enum Constants {
 
 /// 받은 명함 상세 (#1227).
 ///
-/// 명함첩 그리드에서 받은 ``ReceivedCard`` 를 그대로 들고 시작한다 — 로컬 저장소에서
-/// 다시 읽어도 같은 값이라 진입 시 재조회를 하지 않는다. 편집·삭제 결과만 이 안에서
-/// 갱신하고, 목록은 돌아올 때 스스로 맞춘다.
+/// 명함첩의 저장본으로 시작하고, 공개 프로필에서 사진과 링크를 다시 읽는다.
 ///
 /// - Important: `@MainActor` — 명함첩 저장소가 SwiftData `mainContext` 를 탄다.
 @MainActor
@@ -55,6 +53,7 @@ public final class ReceivedCardDetailViewModel {
     private let deleteReceivedCard: DeleteReceivedCardUseCaseProtocol
     private let updateExchangeContext: UpdateExchangeContextUseCaseProtocol
     private let errorHandler: ErrorHandler
+    private let fetchPeerCard: FetchPeerCardUseCaseProtocol?
 
     // MARK: - Init
 
@@ -62,16 +61,50 @@ public final class ReceivedCardDetailViewModel {
         card: ReceivedCard,
         deleteReceivedCard: DeleteReceivedCardUseCaseProtocol,
         updateExchangeContext: UpdateExchangeContextUseCaseProtocol,
-        errorHandler: ErrorHandler
+        errorHandler: ErrorHandler,
+        fetchPeerCard: FetchPeerCardUseCaseProtocol? = nil
     ) {
         self.card = card
         self.contextDraft = card.exchangeContext ?? ""
         self.deleteReceivedCard = deleteReceivedCard
         self.updateExchangeContext = updateExchangeContext
         self.errorHandler = errorHandler
+        self.fetchPeerCard = fetchPeerCard
     }
 
     // MARK: - Function
+
+    public func refreshPublicProfile() async {
+        let memberId = card.profile.memberId
+        guard let fetchPeerCard, !memberId.isEmpty, !isDeleted else { return }
+
+        guard let latest = try? await fetchPeerCard.fetchPublicFields(memberId: memberId),
+              !Task.isCancelled, !isDeleted else { return }
+        let profile = card.profile
+        card = ReceivedCard(
+            id: card.id,
+            profile: MyCard(
+                memberId: profile.memberId,
+                name: profile.name,
+                nickname: profile.nickname,
+                part: profile.part,
+                generation: profile.generation,
+                university: profile.university,
+                email: profile.email,
+                github: latest.links[.github],
+                linkedIn: latest.links[.linkedIn],
+                blog: latest.links[.blog],
+                instagram: latest.links[.instagram],
+                personal: latest.links[.personal],
+                avatarURL: latest.avatarURL,
+                partRaw: profile.partRaw,
+                linkPriority: profile.linkPriority
+            ),
+            exchangedAt: card.exchangedAt,
+            exchangeContext: card.exchangeContext,
+            exchangeMethod: card.exchangeMethod
+        )
+    }
 
     /// 편집 화면을 따로 두지 않는다 — 메모 한 줄이라 포커스가 빠질 때 저장한다.
     /// 값이 그대로면 저장소를 건드리지 않는다.
@@ -80,7 +113,8 @@ public final class ReceivedCardDetailViewModel {
         guard trimmed != (card.exchangeContext ?? "") else { return }
 
         do {
-            card = try await updateExchangeContext.execute(card: card, context: trimmed)
+            let updated = try await updateExchangeContext.execute(card: card, context: trimmed)
+            card = card.updatingExchangeContext(updated.exchangeContext)
             contextDraft = card.exchangeContext ?? ""
         } catch {
             errorHandler.handle(

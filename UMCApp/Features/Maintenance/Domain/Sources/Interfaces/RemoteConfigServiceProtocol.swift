@@ -13,4 +13,9 @@ public protocol RemoteConfigServiceProtocol {
     func fetchMinimumSupportedVersion() async -> String?
     /// 화면별 안내 목록을 조회한다. 조회에 실패하면 마지막 성공값, 그것도 없으면 빈 배열을 반환한다.
     func fetchNotices() async -> [RemoteNotice]
+    func isExpandedNoticeWritePolicyEnabled(forHost host: String) async -> Bool
+}
+
+public extension RemoteConfigServiceProtocol {
+    func isExpandedNoticeWritePolicyEnabled(forHost host: String) async -> Bool { false }
 }

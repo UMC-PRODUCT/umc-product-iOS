@@ -38,10 +38,12 @@ private func makeGroup(
     name: String = "iOS 스터디",
     part: UMCPartType = .front(type: .ios),
     mentors: [StudyGroupMember] = [],
-    members: [StudyGroupMember] = []
+    members: [StudyGroupMember] = [],
+    gisuId: String? = nil
 ) -> StudyGroupInfo {
     StudyGroupInfo(
         serverID: serverID,
+        gisuId: gisuId,
         name: name,
         part: part,
         createdDate: Date(timeIntervalSince1970: 1_000),
@@ -83,14 +85,16 @@ private func makeViewModel(
     errorHandler: ErrorHandler = ErrorHandler(),
     gisuId: String? = "11",
     challengerId: String? = "C-1",
-    genRepository: ChallengerGenRepositoryProtocol? = nil
+    genRepository: ChallengerGenRepositoryProtocol? = nil,
+    memberId: String? = nil
 ) -> OperatorStudyManagementViewModel {
     OperatorStudyManagementViewModel(
         errorHandler: errorHandler,
         useCase: useCase,
         gisuIdProvider: { gisuId },
         challengerIdProvider: { challengerId },
-        genRepository: genRepository
+        genRepository: genRepository,
+        memberIdProvider: { memberId }
     )
 }
 
@@ -345,6 +349,8 @@ struct OperatorStudyManagementViewModelLoadTests {
         )
         #expect(created == true)
 
+        await viewModel.fetchGroupManagementDataIfNeeded()
+
         // 새로고침 Task 가 placeholder 를 서버 데이터로 교체할 때까지 대기
         await drainUntil {
             !viewModel.studyGroupDetails.contains { $0.serverID.hasPrefix("new_") }
@@ -353,6 +359,7 @@ struct OperatorStudyManagementViewModelLoadTests {
         // 첫 페이지(20)로 잘리지 않고 로드 윈도우(40)가 복원돼야 한다.
         #expect(viewModel.studyGroupDetails.count == 40)
         #expect(viewModel.studyGroupDetails.map(\.serverID).contains("G-40"))
+        #expect(useCase.fetchPageCalls.map(\.cursor) == [nil, "c1", nil, "c1"])
     }
 }
 
@@ -788,6 +795,25 @@ struct OperatorStudyManagementViewModelMembershipTests {
         #expect(viewModel.studyGroupDetails.first?.mentors.map(\.memberID) == ["9", "7"])
     }
 
+    @Test("다른 멘토를 추가한 뒤에도 구서버에서 받은 본인 멘토 권한을 보존한다")
+    func keepsLegacyMentorAuthorizationAfterEdit() async throws {
+        let useCase = MockOperatorStudyManagementUseCase()
+        let mentor = makeMember(serverID: "7", role: .leader)
+        let group = makeGroup(mentors: [mentor], gisuId: "11")
+        useCase.pageResults = [makePage(content: [group])]
+        let viewModel = makeViewModel(useCase: useCase, gisuId: "11", memberId: "7")
+        await viewModel.fetchGroupManagementData()
+        viewModel.showAddMentorSheet(for: group)
+        viewModel.selectedMentors.append(makeChallenger(memberId: "8", challengerId: "808"))
+
+        await viewModel.applySelectedMentors()
+
+        let updated = try #require(viewModel.studyGroupDetails.first)
+        #expect(updated.mentors.map(\.memberID) == ["7", "8"])
+        #expect(updated.mentors.first?.challengerID == nil)
+        #expect(viewModel.canRegisterSchedule(for: updated))
+    }
+
     @Test("프로필 보강 없이 부분 실패하면 서버 목록 재조회와 오류 안내 유지")
     func partialFailureRefreshesMembership() async {
         let useCase = MockOperatorStudyManagementUseCase()
@@ -946,6 +972,23 @@ struct OperatorStudyManagementScheduleAuthorizationTests {
         )
 
         #expect(viewModel.canRegisterSchedule(for: group) == testCase.canRegister)
+    }
+
+    @Test("구서버에서 현재 기수의 본인 멘토만 일정 등록이 가능하다")
+    func legacyMentorAuthorization() {
+        let viewModel = makeViewModel(
+            useCase: MockOperatorStudyManagementUseCase(),
+            gisuId: "11",
+            memberId: "7"
+        )
+        let mentor = makeMember(serverID: "7", role: .leader)
+        #expect(viewModel.canRegisterSchedule(for: makeGroup(mentors: [mentor], gisuId: "11")))
+        #expect(!viewModel.canRegisterSchedule(for: makeGroup(mentors: [mentor], gisuId: "10")))
+        #expect(!viewModel.canRegisterSchedule(for: makeGroup(members: [mentor], gisuId: "11")))
+
+        let identifiedMentor = makeMember(serverID: "7", challengerID: "C-2", role: .leader)
+        let mismatch = makeGroup(mentors: [identifiedMentor], gisuId: "11")
+        #expect(!viewModel.canRegisterSchedule(for: mismatch))
     }
 
     /// 낙관적 삽입 placeholder 는 아직 서버 식별자가 없어, 그대로 넘기면 일정 등록 화면이

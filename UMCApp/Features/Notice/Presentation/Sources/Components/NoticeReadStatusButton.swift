@@ -18,6 +18,7 @@ public struct NoticeReadStatusButton: View {
     public let totalCount: Int
     public let readRate: Double?
     public let isLoading: Bool
+    public let hasStatistics: Bool
     public let action: () -> Void
 
     public init(
@@ -25,12 +26,14 @@ public struct NoticeReadStatusButton: View {
         totalCount: Int,
         readRate: Double? = nil,
         isLoading: Bool = false,
+        hasStatistics: Bool = true,
         action: @escaping () -> Void
     ) {
         self.confirmedCount = confirmedCount
         self.totalCount = totalCount
         self.readRate = readRate
         self.isLoading = isLoading
+        self.hasStatistics = hasStatistics
         self.action = action
     }
     
@@ -54,6 +57,7 @@ public struct NoticeReadStatusButton: View {
         if isLoading {
             return "불러오는 중..."
         }
+        guard hasStatistics else { return "통계 다시 불러오기" }
         let percentage = (progress * 100).formatted(.number.precision(.fractionLength(0...2)))
         return "\(confirmedCount)/\(totalCount)명 (\(percentage)%)"
     }
@@ -99,7 +103,7 @@ public struct NoticeReadStatusButton: View {
                     ProgressView()
                         .progressViewStyle(.linear)
                         .tint(.grey400)
-                } else {
+                } else if hasStatistics {
                     Gauge(value: progress, in: 0...1) {}
                         .gaugeStyle(.linearCapacity)
                         .tint(progressGradient)

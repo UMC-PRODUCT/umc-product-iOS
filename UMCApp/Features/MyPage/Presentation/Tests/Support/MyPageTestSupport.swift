@@ -245,6 +245,10 @@ private struct StubGenerateCardQRUseCase: GenerateCardQRUseCaseProtocol {
 }
 
 private struct NotStubbedFetchPeerCardUseCase: FetchPeerCardUseCaseProtocol {
+    func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields {
+        throw BusinessCardError.invalidCardLink
+    }
+
     func execute(memberId: String) async throws -> MyCard {
         fatalError("MyPageViewModel 테스트에서 호출되지 않아야 하는 UseCase")
     }

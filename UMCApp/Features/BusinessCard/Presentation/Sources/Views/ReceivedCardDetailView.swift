@@ -23,6 +23,8 @@ private enum Constants {
     static let githubLabel = "GitHub"
     static let linkedInLabel = "LinkedIn"
     static let blogLabel = "블로그"
+    static let instagramLabel = "Instagram"
+    static let personalLabel = "개인 링크"
 
     static let methodLabel = "받은 경로"
     static let receivedAtLabel = "받은 시각"
@@ -107,6 +109,7 @@ public struct ReceivedCardDetailView: View {
         .navigationTitle(Constants.title)
         .navigationBarTitleDisplayMode(.inline)
         .alertPrompt(item: $viewModel.alertPrompt)
+        .task { await viewModel.refreshPublicProfile() }
         // 삭제된 명함을 계속 띄워 두면 「지웠는데 그대로 있다」로 읽힌다.
         .onChange(of: viewModel.isDeleted) { _, isDeleted in
             if isDeleted { dismiss() }
@@ -246,10 +249,12 @@ public struct ReceivedCardDetailView: View {
     private var contactRows: [ContactRow] {
         let profile = viewModel.card.profile
         return [
-            ContactRow(label: Constants.emailLabel, value: profile.email, scheme: "mailto:"),
+            ContactRow(label: Constants.emailLabel, value: profile.email, isEmail: true),
             ContactRow(label: Constants.githubLabel, value: profile.github),
             ContactRow(label: Constants.linkedInLabel, value: profile.linkedIn),
             ContactRow(label: Constants.blogLabel, value: profile.blog),
+            ContactRow(label: Constants.instagramLabel, value: profile.instagram),
+            ContactRow(label: Constants.personalLabel, value: profile.personal),
         ]
         .compactMap { $0 }
     }
@@ -264,17 +269,13 @@ private struct ContactRow {
     let value: String
     let url: URL?
 
-    /// - Parameter scheme: 값 앞에 붙일 스킴. 웹 링크는 `https://` 를 보충한다 —
-    ///   서버·상대가 `github.com/…` 처럼 스킴 없이 보내면 `URL` 이 상대 경로로 읽혀
-    ///   열리지 않는다.
-    init?(label: String, value: String?, scheme: String = "https://") {
+    init?(label: String, value: String?, isEmail: Bool = false) {
         let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return nil }
 
         self.label = label
         self.value = trimmed
-        self.url = trimmed.contains("://") || trimmed.hasPrefix("mailto:")
-            ? URL(string: trimmed)
-            : URL(string: scheme + trimmed)
+        let email = trimmed.lowercased().hasPrefix("mailto:") ? trimmed : "mailto:" + trimmed
+        self.url = isEmail ? URL(string: email) : MyCard.linkURL(trimmed)
     }
 }

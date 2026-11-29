@@ -6,6 +6,7 @@
 //
 
 #if DEBUG
+import Foundation
 import HomeDomain
 
 /// 카카오 로그인 서버 미등록 기간 한정 홈 프로필 Repository stub (핵심규칙 #5).
@@ -22,5 +23,23 @@ struct StubHomeRepository: HomeRepositoryProtocol {
 
     /// stub 세션에는 등록할 서버가 없으므로 no-op.
     func registerFCMToken(fcmToken: String) async throws {}
+}
+
+struct StubNotificationArchiveRepository: NotificationArchiveRepositoryProtocol {
+    func fetchPage(cursor: String?) async throws -> NotificationArchivePage {
+        NotificationArchivePage(
+            content: StubSessionFixtures.notices.map { notice in
+                ArchivedNotification(
+                    id: notice.noticeId,
+                    title: notice.title,
+                    body: notice.content,
+                    imageURL: nil,
+                    deepLink: URL(string: "umc://notice/\(notice.noticeId)"),
+                    createdAt: notice.date
+                )
+            },
+            nextCursor: nil
+        )
+    }
 }
 #endif

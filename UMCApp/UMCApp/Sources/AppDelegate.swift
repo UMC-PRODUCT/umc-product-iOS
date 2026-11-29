@@ -9,7 +9,6 @@ import CoreDI
 import CoreRouting
 import FirebaseMessaging
 import HomeDomain
-import SwiftData
 import UIKit
 import UMCFoundation
 import UserNotifications
@@ -17,14 +16,13 @@ import os.log
 
 /// 푸시 알림 수신과 FCM 토큰 동기화를 담당하는 AppDelegate.
 ///
-/// 수신한 푸시는 ``NoticeHistoryData`` 로 저장돼 알림 보관함(`NoticeAlarmView`)에 노출되고,
-/// FCM 토큰은 로그인 멤버와 짝지어 서버에 등록된다.
+/// 푸시의 표시와 진입 경로를 처리하고 로그인 멤버의 FCM 토큰을 서버에 등록한다.
+/// 보관함은 서버 이력을 직접 조회한다.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
     // MARK: - Property
 
     private var container: DIContainer?
-    private var modelContext: ModelContext?
     private var deepLinkStore: DeepLinkStore?
     private var foregroundThreadStore: ForegroundThreadStore?
     /// 직전 업로드 실패 조합. 같은 (멤버, 토큰)으로 매번 재시도하지 않도록 기억한다.
@@ -37,24 +35,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // MARK: - Constants
 
     private enum Constants {
-        static let fallbackTitle: String = "알림"
         static let authorizationOptions: UNAuthorizationOptions = [.alert, .badge, .sound]
     }
 
     // MARK: - Function
 
-    /// DIContainer·ModelContext·DeepLinkStore를 주입하고 FCM 토큰 동기화를 시도한다.
+    /// 의존성을 주입하고 FCM 토큰 동기화를 시도한다.
     ///
     /// `UMCAppApp`의 루트 뷰 `task`에서 호출된다. 그 전에 도착한 토큰은 UserDefaults에만
     /// 저장돼 있다가 이 시점의 동기화로 업로드된다.
     func configure(
         container: DIContainer,
-        modelContext: ModelContext,
         deepLinkStore: DeepLinkStore,
         foregroundThreadStore: ForegroundThreadStore
     ) {
         self.container = container
-        self.modelContext = modelContext
         self.deepLinkStore = deepLinkStore
         self.foregroundThreadStore = foregroundThreadStore
         Task { @MainActor in
@@ -106,7 +101,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        saveNoticeHistory(from: notification.request.content)
         handlePush(userInfo: notification.request.content.userInfo, isTap: false)
         let payload = PushPayload(userInfo: notification.request.content.userInfo)
         completionHandler(payload.foregroundPresentationOptions(
@@ -121,7 +115,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        saveNoticeHistory(from: response.notification.request.content)
         handlePush(userInfo: response.notification.request.content.userInfo, isTap: true)
         completionHandler()
     }
@@ -132,10 +125,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// 이 플래그를 붙이지 않아 실질적으로는 잠자는 경로다. 그래도 `UIBackgroundModes` 에
     /// `remote-notification` 을 선언해 둔 이상 대응 핸들러는 있어야, 플래그가 켜지는 날
     /// 앱이 화면 밖에서도 출석 상태를 따라잡는다.
-    ///
-    /// - Note: 여기서는 ``saveNoticeHistory(from:)`` 를 부르지 않는다. 알림을 동반한 포그라운드
-    ///   푸시는 이 콜백과 `willPresent` 가 함께 불려, 저장하면 같은 항목이 알림 보관함에 두 번
-    ///   쌓인다.
     func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
@@ -260,29 +249,6 @@ private extension AppDelegate {
                 """
             )
         }
-    }
-
-    /// 수신한 푸시 콘텐츠를 알림 보관함(SwiftData)에 저장한다.
-    ///
-    /// - Parameter content: 푸시 알림 콘텐츠. `title`/`body`가 비어 있으면 `userInfo`에서 찾는다.
-    func saveNoticeHistory(from content: UNNotificationContent) {
-        guard let modelContext else { return }
-
-        let userInfo = content.userInfo
-        let title = content.title.isEmpty
-            ? (userInfo["title"] as? String ?? Constants.fallbackTitle)
-            : content.title
-        let body = content.body.isEmpty
-            ? (userInfo["body"] as? String ?? userInfo["message"] as? String ?? "")
-            : content.body
-        let icon = container?
-            .resolve(ClassifyNoticeUseCaseProtocol.self)
-            .execute(title: title, content: body) ?? .info
-
-        modelContext.insert(
-            NoticeHistoryData(title: title, content: body, icon: icon, createdAt: .now)
-        )
-        try? modelContext.save()
     }
 
     /// 푸시 알림 권한 상태를 확인하고, 허용 시 원격 알림을 등록한다.

@@ -129,6 +129,23 @@ struct PeerCardRepositoryTests {
         }
     }
 
+    @Test("받은 명함의 공개 정보 조회는 활동 이력과 로그인 이메일을 읽지 않는다")
+    func readsPublicFieldsWithoutChallengerRecords() async throws {
+        let stub = StubRequesting()
+        stub.responsesByPath[Self.profilePath] = Data("""
+        {"success":true,"result":{
+            "id":42,"email":"login@example.com","roles":[],"challengerRecords":[],
+            "profileImageLink":"https://cdn.example/avatar",
+            "profile":{"github":null,"instagram":"https://instagram.com/umc","personal":null}
+        }}
+        """.utf8)
+        let repository = PeerCardRepository(networkRequesting: stub)
+
+        let fields = try await repository.fetchPublicFields(memberId: "42")
+        #expect(fields.avatarURL == "https://cdn.example/avatar")
+        #expect(fields.links == [.instagram: "https://instagram.com/umc"])
+    }
+
     @Test("빈 memberId는 네트워크를 타지 않고 즉시 실패한다")
     func rejectsEmptyMemberId() async throws {
         let stub = StubRequesting()
