@@ -57,7 +57,7 @@ struct OperatorStudyManagementView: View {
             onRegisterSchedule: onRegisterSchedule
         )
             .task {
-                await viewModel.fetchGroupManagementData()
+                await viewModel.fetchGroupManagementDataIfNeeded()
             }
             .toolbar {
                 if canCreateStudyGroup {

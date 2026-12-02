@@ -7,6 +7,7 @@
 
 import CoreDI
 import CoreNetwork
+import MaintenanceDomain
 import NoticeDomain
 import NoticeData
 import SwiftData
@@ -16,6 +17,13 @@ extension DIContainer {
     /// `ModelContext` 는 ``DIContainer/configured(modelContext:)`` 가 등록한 공유 인프라이므로
     /// `MoyaNetworkAdapter` 와 같이 `resolve` 로만 재사용한다.
     func registerNoticeDependencies() {
+        register(NoticeEditorPolicyAvailability.self) {
+            NoticeEditorPolicyAvailability {
+                guard let host = Config.API.baseURL.host else { return false }
+                return await self.resolve(RemoteConfigServiceProtocol.self)
+                    .isExpandedNoticeWritePolicyEnabled(forHost: host)
+            }
+        }
         register(StorageRepositoryProtocol.self) {
             StorageRepository(adapter: self.resolve(MoyaNetworkAdapter.self))
         }

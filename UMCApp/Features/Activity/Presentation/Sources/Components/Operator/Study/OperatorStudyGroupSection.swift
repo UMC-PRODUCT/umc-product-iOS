@@ -140,17 +140,12 @@ struct OperatorStudyGroupSection: View {
 
     // MARK: - Error View
 
-    /// 로딩 실패 처리.
-    ///
-    /// 레거시는 `AppError.isPermissionDenied`(403)로 권한 안내 분기를 판단했으나 이식된
-    /// `AppError` 에는 해당 프로퍼티가 없다. 권한 안내의 의도(생성 권한 없는 사용자에게 역할
-    /// 가이드 노출)를 세션 권한(`canCreateStudyGroup`)으로 대신 판단한다.
     @ViewBuilder
     private func errorView(
         error: AppError,
         retryAction: @escaping () async -> Void
     ) -> some View {
-        if !canCreateStudyGroup {
+        if !canCreateStudyGroup, case .network(.requestFailed(403, _)) = error {
             StudyGroupPermissionGuideView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaPadding(.horizontal, DefaultConstant.defaultSafeHorizon)

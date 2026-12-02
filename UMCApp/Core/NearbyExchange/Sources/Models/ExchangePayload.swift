@@ -27,6 +27,8 @@ public struct ExchangePayload: Codable, Sendable, Equatable {
     /// v2 도중 추가 — `decodeIfPresent`라 이 필드가 없는 기존 v2 페이로드도 그대로 읽힌다.
     public let linkedIn: String?
     public let blog: String?
+    public let instagram: String?
+    public let personal: String?
     public let avatarURL: String?
     /// 프로필 딥링크. 정본은 질의형 `umc://card?memberId={memberId}` 다 — 굽는 형식은
     /// `CardLink` 하나가 소유하므로 이 값도 거기서 만든다. 경로형 `umc://card/{memberId}`
@@ -59,6 +61,8 @@ public struct ExchangePayload: Codable, Sendable, Equatable {
         github: String?,
         linkedIn: String?,
         blog: String?,
+        instagram: String? = nil,
+        personal: String? = nil,
         avatarURL: String?,
         cardLink: String,
         usdzURL: URL? = nil,
@@ -78,6 +82,8 @@ public struct ExchangePayload: Codable, Sendable, Equatable {
         self.github = github
         self.linkedIn = linkedIn
         self.blog = blog
+        self.instagram = instagram
+        self.personal = personal
         self.avatarURL = avatarURL
         self.cardLink = cardLink
         self.usdzURL = usdzURL
@@ -89,7 +95,7 @@ public struct ExchangePayload: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case cardID, name, nickname, part, generation, university
-        case email, github, linkedIn, blog, avatarURL, cardLink
+        case email, github, linkedIn, blog, instagram, personal, avatarURL, cardLink
         case usdzURL, timestamp, version
         case ownerName // v1 전용
     }
@@ -120,6 +126,8 @@ public struct ExchangePayload: Codable, Sendable, Equatable {
             github = try container.decodeIfPresent(String.self, forKey: .github)
             linkedIn = try container.decodeIfPresent(String.self, forKey: .linkedIn)
             blog = try container.decodeIfPresent(String.self, forKey: .blog)
+            instagram = try container.decodeIfPresent(String.self, forKey: .instagram)
+            personal = try container.decodeIfPresent(String.self, forKey: .personal)
             avatarURL = try container.decodeIfPresent(String.self, forKey: .avatarURL)
             cardLink = try container.decode(String.self, forKey: .cardLink)
         } else {
@@ -133,6 +141,8 @@ public struct ExchangePayload: Codable, Sendable, Equatable {
             github = nil
             linkedIn = nil
             blog = nil
+            instagram = nil
+            personal = nil
             avatarURL = nil
             cardLink = ""
         }
@@ -150,6 +160,8 @@ public struct ExchangePayload: Codable, Sendable, Equatable {
         try container.encodeIfPresent(github, forKey: .github)
         try container.encodeIfPresent(linkedIn, forKey: .linkedIn)
         try container.encodeIfPresent(blog, forKey: .blog)
+        try container.encodeIfPresent(instagram, forKey: .instagram)
+        try container.encodeIfPresent(personal, forKey: .personal)
         try container.encodeIfPresent(avatarURL, forKey: .avatarURL)
         try container.encode(cardLink, forKey: .cardLink)
         try container.encodeIfPresent(usdzURL, forKey: .usdzURL)

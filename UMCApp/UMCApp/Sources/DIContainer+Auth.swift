@@ -20,6 +20,13 @@ extension DIContainer {
                 tokenStore: self.resolve(TokenStore.self)
             )
         }
+        register(ActiveMemberRolesRepository.self) {
+            AuthRepository(
+                adapter: self.resolve(MoyaNetworkAdapter.self),
+                networkClient: self.resolve(NetworkClient.self),
+                tokenStore: self.resolve(TokenStore.self)
+            )
+        }
         // `AuthRegistrationRepositoryProtocol`도 동일한 `AuthRepository` 구현체가 준수한다(ISP, Q7).
         register(AuthRegistrationRepositoryProtocol.self) {
             AuthRepository(

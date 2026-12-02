@@ -21,10 +21,12 @@ struct AppConfigResponseDTO: Codable, Sendable {
 
     let version: Int?
     let minimumVersion: String
+    let expandedNoticeWritePolicyHosts: [String]
     let notices: [RemoteNoticeDTO]
 
     private enum CodingKeys: String, CodingKey {
         case version
+        case expandedNoticeWritePolicyHosts
         case minimumVersion
         case notices
     }
@@ -38,6 +40,9 @@ struct AppConfigResponseDTO: Codable, Sendable {
             String.self,
             forKey: .minimumVersion
         ) ?? ""
+        expandedNoticeWritePolicyHosts = (try? container.decode(
+            [String].self, forKey: .expandedNoticeWritePolicyHosts
+        )) ?? []
         notices = try container.decodeIfPresent([RemoteNoticeDTO].self, forKey: .notices) ?? []
     }
 
@@ -45,6 +50,11 @@ struct AppConfigResponseDTO: Codable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(version, forKey: .version)
         try container.encode(minimumVersion, forKey: .minimumVersion)
+        if !expandedNoticeWritePolicyHosts.isEmpty {
+            try container.encode(
+                expandedNoticeWritePolicyHosts, forKey: .expandedNoticeWritePolicyHosts
+            )
+        }
         try container.encode(notices, forKey: .notices)
     }
 
@@ -61,6 +71,10 @@ struct AppConfigResponseDTO: Codable, Sendable {
         guard isSupported else { return nil }
         let trimmed = minimumVersion.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func isExpandedNoticeWritePolicyEnabled(forHost host: String) -> Bool {
+        isSupported && !host.isEmpty && expandedNoticeWritePolicyHosts.contains(host)
     }
 
     func toNotices() -> [RemoteNotice] {

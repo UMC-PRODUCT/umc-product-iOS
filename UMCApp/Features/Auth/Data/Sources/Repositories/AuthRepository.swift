@@ -6,6 +6,7 @@
 //
 
 import AuthDomain
+import CoreDomain
 import CoreNetwork
 import Foundation
 import Moya
@@ -22,7 +23,7 @@ import UMCFoundation
 ///   `Sendable`을 채택하지 않아 컴파일러가 이를 추론할 수 없기 때문이다(`MyPageRepository`와
 ///   동일 패턴, `Features/MyPage/Data/Sources/Repository/MyPageRepository.swift:18` 참고).
 ///   저장 프로퍼티가 모두 불변(`let`)이고 값 타입 구성이라 실질적인 데이터 경쟁 위험은 없다.
-public struct AuthRepository: AuthRepositoryProtocol, @unchecked Sendable {
+public struct AuthRepository: AuthRepositoryProtocol, ActiveMemberRolesRepository, @unchecked Sendable {
 
     // MARK: - Property
 
@@ -170,6 +171,14 @@ public struct AuthRepository: AuthRepositoryProtocol, @unchecked Sendable {
     }
 
     public func fetchHasLocalCredential() async throws -> Bool {
+        try await fetchMemberSummary().hasLocalCredential
+    }
+
+    public func fetchActiveMemberRoles() async throws -> [ProfileRole]? {
+        try await fetchMemberSummary().challengerRoles
+    }
+
+    private func fetchMemberSummary() async throws -> MemberSummaryResponseDTO {
         let response = try await adapter.request(AuthRouter.fetchMemberSummary)
 
         do {
@@ -177,7 +186,7 @@ public struct AuthRepository: AuthRepositoryProtocol, @unchecked Sendable {
                 APIResponse<MemberSummaryResponseDTO>.self,
                 from: response.data
             )
-            return try apiResponse.unwrap().hasLocalCredential
+            return try apiResponse.unwrap()
         } catch let decodingError as DecodingError {
             throw RepositoryError.decodingError(detail: "\(decodingError)")
         }

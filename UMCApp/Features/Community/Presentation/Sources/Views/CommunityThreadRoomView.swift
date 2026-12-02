@@ -56,6 +56,7 @@ struct CommunityThreadRoomView: View {
 
     @Environment(\.di) private var container
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDetailRoot) private var closeDetailRoot
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -175,7 +176,7 @@ struct CommunityThreadRoomView: View {
         .navigationBarBackButtonHidden(viewModel.ejectionNotice != nil)
         .onChange(of: viewModel.shouldDismiss) { _, shouldDismiss in
             guard shouldDismiss else { return }
-            dismiss()
+            closeDetailRoot(or: dismiss)
         }
         // 참여 종료 화면이 뜨는 순간 알린다 — 안내를 읽는 동안 리스트가 확인을 보내고 목록을 다시
         // 받아, 돌아왔을 때는 이미 빠져 있다. 이 화면을 나가는 길이 확인 버튼 하나라, 뜬 시점에 이미
@@ -189,7 +190,7 @@ struct CommunityThreadRoomView: View {
         .onChange(of: viewModel.didLeave) { _, didLeave in
             guard didLeave else { return }
             onThreadRemoved(viewModel.threadId)
-            pathStore[.community] = NavigationPath()
+            pathStore.popToRoot(.community)
         }
     }
 
@@ -312,6 +313,10 @@ struct CommunityThreadRoomView: View {
             }
         }
         .task { await viewModel.observeRealtime() }
+        .task(id: isThreadVisible) {
+            guard isThreadVisible else { return }
+            await viewModel.reconcileVisibleRoom()
+        }
         .alertPrompt(item: $viewModel.alertPrompt)
         .sheet(isPresented: $viewModel.isSummarySheetPresented) {
             ThreadSummarySheet(viewModel: viewModel)

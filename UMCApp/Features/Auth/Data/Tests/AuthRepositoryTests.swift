@@ -447,6 +447,37 @@ struct AuthRepositoryLoginByEmailTests {
 @Suite("AuthRepository — local credential")
 struct AuthRepositoryLocalCredentialTests {
 
+    @Test func summaryDistinguishesMissingAndEmptyActiveRoles() throws {
+        let missing = try JSONDecoder().decode(
+            MemberSummaryResponseDTO.self, from: Data(#"{"hasLocalCredential":false}"#.utf8)
+        )
+        let empty = try JSONDecoder().decode(
+            MemberSummaryResponseDTO.self, from: Data(#"{"challengerRoles":[]}"#.utf8)
+        )
+        #expect(missing.challengerRoles == nil)
+        #expect(!missing.hasLocalCredential)
+        #expect(empty.challengerRoles?.isEmpty == true)
+    }
+
+    @Test func summaryDecodesBothChapterAndSchoolRoleIDs() throws {
+        let data = Data(#"""
+        {
+          "challengerRoles": [
+            {"id":"101","gisuId":"7","gisu":"12","roleType":"CHAPTER_PRESIDENT",
+             "organizationType":"CHAPTER","organizationId":"31"},
+            {"id":102,"gisuId":7,"gisu":12,"roleType":"SCHOOL_PRESIDENT",
+             "organizationType":"SCHOOL","organizationId":41}
+          ]
+        }
+        """#.utf8)
+        let roles = try #require(
+            JSONDecoder().decode(MemberSummaryResponseDTO.self, from: data).challengerRoles
+        )
+        #expect(roles.map(\.id) == ["101", "102"])
+        #expect(roles.map(\.gisuId) == ["7", "7"])
+        #expect(roles.map(\.organizationId) == ["31", "41"])
+    }
+
     @Test("v2 /member/me(GET, 인증)의 hasLocalCredential을 그대로 반환한다")
     func fetchHasLocalCredentialReadsSummary() async throws {
         let (sut, stub, _) = makeRepository(.success(Fixture.success("""

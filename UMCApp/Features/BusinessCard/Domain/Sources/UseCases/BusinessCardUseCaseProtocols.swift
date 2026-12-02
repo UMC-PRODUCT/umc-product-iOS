@@ -37,6 +37,7 @@ public protocol InvalidateMyCardCacheUseCaseProtocol: Sendable {
 /// 딥링크는 memberId만 싣는다 — 명함 내용은 서버에서 받아 온다.
 public protocol FetchPeerCardUseCaseProtocol: Sendable {
     func execute(memberId: String) async throws -> MyCard
+    func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields
 }
 
 /// 명함첩 목록·검색 (MP-F05).

@@ -7,6 +7,7 @@
 
 import SwiftUI
 import CoreDI
+import CoreDomain
 import UMCFoundation
 import NoticeDomain
 
@@ -53,5 +54,18 @@ public struct NoticeFeatureView: View {
             onNoticeSelected: onNoticeSelected,
             onStaffNoticeSelected: onStaffNoticeSelected
         )
+    }
+}
+
+struct NoticeSessionContext: Hashable {
+    let memberId: Int
+    let managerID: ObjectIdentifier?
+    let revision: UInt?
+
+    init(container: DIContainer, memberId: Int = AppStorageKey.legacyMemberIdInt()) {
+        let manager = container.resolveIfRegistered(UserSessionManager.self)
+        self.memberId = memberId
+        managerID = manager.map(ObjectIdentifier.init)
+        revision = manager?.sessionRevision
     }
 }

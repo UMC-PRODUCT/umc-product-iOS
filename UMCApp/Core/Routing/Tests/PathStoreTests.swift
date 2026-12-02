@@ -52,6 +52,40 @@ struct PathStoreTransitionTests {
         #expect(store.depth(of: .activity) == 1)
     }
 
+    @Test("분할 탭의 첫 목적지는 상세 루트이고 후속 목적지만 스택에 쌓인다",
+          arguments: [NavigationTab.notice, .community, .mypage])
+    func firstDestinationBecomesDetailRoot(tab: NavigationTab) {
+        let store = makeStore()
+        let detail = StubDestination(id: "detail")
+
+        store.push(detail, on: tab)
+        #expect(store.detailRoot(of: tab) == AnyHashable(detail))
+        #expect(store[tab].isEmpty)
+        #expect(store.depth(of: tab) == 1)
+
+        store.push(OtherStubDestination(index: 1), on: tab)
+        #expect(store.depth(of: tab) == 2)
+        store[tab].removeLast()
+        #expect(store.detailRoot(of: tab) == AnyHashable(detail))
+        #expect(!store.isAtRoot(tab))
+    }
+
+    @Test("상세 루트를 바꾸면 이전 상세의 하위 스택도 지운다")
+    func replacementClearsNestedPath() {
+        let store = makeStore()
+        let replacement = StubDestination(id: "replacement")
+        store.push(StubDestination(id: "detail"), on: .notice)
+        store.push(OtherStubDestination(index: 1), on: .notice)
+
+        store.replaceDetailRoot(replacement, on: .notice)
+        #expect(store.detailRoot(of: .notice) == AnyHashable(replacement))
+        #expect(store.depth(of: .notice) == 1)
+
+        store.popToRoot(.notice)
+        #expect(store.detailRoot(of: .notice) == nil)
+        #expect(store.isAtRoot(.notice))
+    }
+
     /// `NavigationStack` 이 뒤로가기로 경로를 되돌려도 그 탭만 줄어든다.
     /// 스택 바인딩이 실제로 쓰는 통로가 subscript 이므로 그 경로로 검증한다.
     @Test("경로를 되돌리면 직전 깊이로 돌아간다")
@@ -103,7 +137,7 @@ struct PathStoreTabIsolationTests {
             store.push(StubDestination(id: "detail"), on: tab)
         }
 
-        store[clearedTab] = NavigationPath()
+        store.popToRoot(clearedTab)
 
         #expect(store.isAtRoot(clearedTab))
         let unexpectedlyCleared = NavigationTab.allCases

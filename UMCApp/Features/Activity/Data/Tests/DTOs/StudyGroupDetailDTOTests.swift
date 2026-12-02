@@ -141,27 +141,6 @@ struct StudyGroupDetailDTOTests {
         #expect(dto.members.isEmpty)
     }
 
-    // MARK: - allMemberIDs
-
-    @Test("allMemberIDs — 멘토와 스터디원의 memberId 를 모두 모은다")
-    func allMemberIDsCollectsMentorsAndMembers() throws {
-        let ids = try decodeDetail(makeFullDetailJSON()).allMemberIDs
-        #expect(Set(ids) == ["2001", "2002", "2003"])
-    }
-
-    @Test("allMemberIDs — 빈 memberId 는 조회 대상에서 제외한다")
-    func allMemberIDsExcludesEmpty() throws {
-        let json = """
-        {
-            "studyGroupId": "1", "name": "g", "studyPart": "IOS",
-            "createdAt": "2026-05-11T09:30:00Z",
-            "mentors": [ { "memberId": "", "memberName": "빈값" } ],
-            "members": [ { "memberId": "2002", "memberName": "정상" } ]
-        }
-        """
-        #expect(try decodeDetail(json).allMemberIDs == ["2002"])
-    }
-
     // MARK: - StudyGroupChallengerDTO bestWorkbookPoint
 
     @Test(
@@ -318,64 +297,17 @@ struct StudyGroupDetailDTOTests {
         #expect(info.name == "기본 그룹명")
     }
 
-    // MARK: - toDomain (멤버 프로필 보강)
-
-    @Test("toDomain — 보강 정보가 있으면 challengerID/nickname 을 채운다")
-    func toDomainAppliesSupplement() throws {
-        let info = try decodeDetail(makeFullDetailJSON()).toDomain(
-            supplementsByMemberID: [
-                "2001": StudyGroupMemberSupplement(challengerID: "C1", nickname: "재원닉")
-            ]
+    @Test("챌린저 ID를 받은 행의 값만 채우고 구서버의 memberId를 챌린저 ID로 쓰지 않는다")
+    func mapsOptionalMentorFields() throws {
+        let json = makeFullDetailJSON().replacingOccurrences(
+            of: "\"memberId\": \"2001\"",
+            with: "\"memberId\": \"2001\", \"challengerId\": 3001, \"nickname\": \"재원닉\""
         )
-        let mentor = try #require(info.mentors.first)
+        let info = try decodeDetail(json).toDomain()
 
-        #expect(mentor.challengerID == "C1")
-        #expect(mentor.nickname == "재원닉")
-    }
-
-    /// 보강은 멤버 단위로 독립적이다 — 일부만 해석돼도 나머지가 오염되면 안 된다.
-    @Test("toDomain — 보강되지 않은 멤버는 challengerID/nickname 이 nil 로 남는다")
-    func toDomainLeavesUnsupplementedMembersNil() throws {
-        let info = try decodeDetail(makeFullDetailJSON()).toDomain(
-            supplementsByMemberID: [
-                "2002": StudyGroupMemberSupplement(challengerID: "C2", nickname: "의재닉")
-            ]
-        )
-
-        #expect(info.members[0].challengerID == "C2")
-        #expect(info.members[1].challengerID == nil)
-        #expect(info.members[1].nickname == nil)
-        #expect(info.mentors.first?.challengerID == nil)
-    }
-
-    /// `challengerId` 는 `memberId` 로 대체하지 않는다 — 서로 다른 식별자라 대체하면 잘못된
-    /// 대상으로 서버를 호출하게 된다. 보강 실패 시에는 `nil` 이어야 한다.
-    @Test("toDomain — 보강이 전혀 없으면 challengerID 는 memberId 로 대체되지 않는다")
-    func toDomainDoesNotSubstituteMemberIDForChallengerID() throws {
-        let info = try decodeDetail(makeFullDetailJSON()).toDomain()
-
-        #expect(info.mentors.allSatisfy { $0.challengerID == nil })
-        #expect(info.members.allSatisfy { $0.challengerID == nil })
-    }
-
-    @Test(
-        "toDomain — 보강 값이 부분적으로만 있어도 있는 쪽만 채운다",
-        arguments: [
-            (StudyGroupMemberSupplement(challengerID: "C1", nickname: nil), "C1", nil),
-            (StudyGroupMemberSupplement(challengerID: nil, nickname: "닉"), nil, "닉")
-        ] as [(StudyGroupMemberSupplement, String?, String?)]
-    )
-    func toDomainAppliesPartialSupplement(
-        supplement: StudyGroupMemberSupplement,
-        expectedChallengerID: String?,
-        expectedNickname: String?
-    ) throws {
-        let info = try decodeDetail(makeFullDetailJSON())
-            .toDomain(supplementsByMemberID: ["2001": supplement])
-        let mentor = try #require(info.mentors.first)
-
-        #expect(mentor.challengerID == expectedChallengerID)
-        #expect(mentor.nickname == expectedNickname)
+        #expect(info.mentors.first?.challengerID == "3001")
+        #expect(info.mentors.first?.nickname == "재원닉")
+        #expect(info.members.allSatisfy { $0.challengerID == nil && $0.nickname == nil })
     }
 
     // MARK: - toDomain (date parsing)

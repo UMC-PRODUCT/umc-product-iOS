@@ -9,6 +9,7 @@ import SwiftUI
 import ActivityPresentation
 import CommunityDomain
 import CoreDesignSystem
+import CoreRouting
 import CoreUIComponents
 
 // MARK: - Constants
@@ -39,6 +40,7 @@ struct CommunityThreadCreateView: View {
     @State private var isInviteePickerPresented = false
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDetailRoot) private var closeDetailRoot
 
     // MARK: - Init
 
@@ -142,7 +144,7 @@ struct CommunityThreadCreateView: View {
         Task {
             guard let thread = await viewModel.submit() else { return }
             onCreated(thread)
-            dismiss()
+            closeDetailRoot(or: dismiss)
         }
     }
 }

@@ -8,6 +8,7 @@
 import SwiftUI
 import CommunityDomain
 import CoreDesignSystem
+import CoreRouting
 import CoreUIComponents
 
 // MARK: - Constants
@@ -41,6 +42,7 @@ struct CommunityThreadEditView: View {
     private let onDeleted: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDetailRoot) private var closeDetailRoot
 
     // MARK: - Init
 
@@ -71,7 +73,7 @@ struct CommunityThreadEditView: View {
         .onChange(of: viewModel.didDelete) { _, didDelete in
             guard didDelete else { return }
             onDeleted(viewModel.original.id)
-            dismiss()
+            closeDetailRoot(or: dismiss)
         }
     }
 
@@ -114,7 +116,7 @@ struct CommunityThreadEditView: View {
         Task {
             guard let thread = await viewModel.submit() else { return }
             onUpdated(thread)
-            dismiss()
+            closeDetailRoot(or: dismiss)
         }
     }
 }

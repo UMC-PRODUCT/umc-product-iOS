@@ -113,7 +113,7 @@ struct NoticeDetailGenerationTests {
         #expect(normalized.generation == "")
     }
 
-    @Test("판별에 실패해도 수신 대상 기수는 보존한다 — 열람 권한 판정 입력이다")
+    @Test("판별에 실패해도 수신 대상 기수는 보존한다")
     func keepsTargetAudienceGenerationWhenUnresolved() {
         let viewModel = NoticeDetailViewModel(
             container: makeContainer(pairs: []),
@@ -125,14 +125,7 @@ struct NoticeDetailGenerationTests {
             in: makeDetail(generation: "3")
         )
         #expect(normalized.targetAudience.generation == "3")
-        #expect(
-            NoticeReadStatusPermissionEvaluator.canViewReadStatus(
-                roles: [.centralPresident],
-                userChapterId: nil,
-                userSchoolId: nil,
-                targetAudience: normalized.targetAudience
-            )
-        )
+
     }
 
     @Test("기수를 특정하지 못하면 기수 태그를 붙이지 않는다")

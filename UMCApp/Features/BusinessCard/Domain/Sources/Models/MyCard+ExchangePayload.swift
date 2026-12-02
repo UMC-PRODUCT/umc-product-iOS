@@ -26,6 +26,8 @@ public extension MyCard {
             github: github,
             linkedIn: linkedIn,
             blog: blog,
+            instagram: instagram,
+            personal: personal,
             avatarURL: avatarURL,
             cardLink: cardLink.urlString
         )
@@ -54,6 +56,8 @@ public extension MyCard {
             github: payload.github,
             linkedIn: payload.linkedIn,
             blog: payload.blog,
+            instagram: payload.instagram,
+            personal: payload.personal,
             avatarURL: payload.avatarURL,
             partRaw: (parsedPart == nil && !trimmedPart.isEmpty) ? trimmedPart : nil
         )

@@ -27,6 +27,10 @@ extension DIContainer {
     /// Repository 계층만 교체하므로 UseCase/도메인 로직(승인 판정, 프로필 동기화,
     /// 최근 공지 5건 절삭 등)은 실물 그대로 동작한다.
     func registerStubSessionOverrides() {
+        register(NoticeEditorPolicyAvailability.self) {
+            NoticeEditorPolicyAvailability { false }
+        }
+        register(ActiveMemberRolesRepository.self) { StubActiveMemberRolesRepository() }
         register(AuthRepositoryProtocol.self) {
             StubAuthRepository()
         }
@@ -37,6 +41,9 @@ extension DIContainer {
         }
         register(HomeRepositoryProtocol.self) {
             StubHomeRepository()
+        }
+        register(NotificationArchiveRepositoryProtocol.self) {
+            StubNotificationArchiveRepository()
         }
         register(ScheduleRepositoryProtocol.self) {
             StubScheduleRepository()

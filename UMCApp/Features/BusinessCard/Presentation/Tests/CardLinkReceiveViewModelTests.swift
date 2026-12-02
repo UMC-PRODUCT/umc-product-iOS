@@ -249,6 +249,10 @@ private final class StubFetchPeerCard: FetchPeerCardUseCaseProtocol, @unchecked 
         self.error = error
     }
 
+    func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields {
+        throw BusinessCardError.invalidCardLink
+    }
+
     func execute(memberId: String) async throws -> MyCard {
         callCount += 1
         if let error { throw error }
@@ -268,6 +272,10 @@ private actor BlockingFetchPeerCard: FetchPeerCardUseCaseProtocol {
 
     init(card: MyCard) {
         self.card = card
+    }
+
+    func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields {
+        throw BusinessCardError.invalidCardLink
     }
 
     func execute(memberId: String) async throws -> MyCard {

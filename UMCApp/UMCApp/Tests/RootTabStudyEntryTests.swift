@@ -7,7 +7,6 @@
 
 import ActivityPresentation
 import CoreRouting
-import SwiftUI
 import Testing
 @testable import UMCApp
 
@@ -23,13 +22,12 @@ struct RootTabStudyEntryTests {
 
         RootTabView.enterMyStudy(pathStore: pathStore)
 
-        var expectedPath = NavigationPath()
-        expectedPath.append(StudyDestination.curriculum)
-        #expect(pathStore[.mypage] == expectedPath)
+        #expect(pathStore.detailRoot(of: .mypage) == AnyHashable(StudyDestination.curriculum))
+        #expect(pathStore[.mypage].isEmpty)
         #expect(pathStore.selectedTab == .mypage)
         #expect(pathStore.depth(of: .activity) == 2)
 
-        pathStore[.mypage].removeLast()
+        pathStore.popToRoot(.mypage)
         #expect(pathStore.isAtRoot(.mypage))
         #expect(pathStore.selectedTab == .mypage)
     }

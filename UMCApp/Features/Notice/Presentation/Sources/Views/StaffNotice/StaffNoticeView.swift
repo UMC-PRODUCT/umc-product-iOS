@@ -20,6 +20,7 @@ import NoticeDomain
 public struct StaffNoticeView: View {
 
     // MARK: - Properties
+    @AppStorage(AppStorageKey.memberId) private var memberId: String = ""
     @AppStorage(AppStorageKey.memberRole) private var memberRoleRaw: String = ""
     @AppStorage(AppStorageKey.schoolId) private var schoolId: String = ""
     @AppStorage(AppStorageKey.gisuId) private var gisuId: String = ""
@@ -67,7 +68,9 @@ public struct StaffNoticeView: View {
 
     public var body: some View {
         Group {
-            if viewModel.accessibleTabs.isEmpty {
+            if !viewModel.isCurrentSession {
+                progressContent
+            } else if viewModel.accessibleTabs.isEmpty {
                 noAccessContent
             } else {
                 mainContent
@@ -76,14 +79,14 @@ public struct StaffNoticeView: View {
         .navigationTitle(viewModel.selectedTab?.labelText ?? Constants.defaultNavigationTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { staffToolbarContent }
-        .task {
+        .task(id: staffContextSignature) {
+            resetSearch()
             applyUserContext()
+            await viewModel.loadActiveRoles()
+            guard !Task.isCancelled else { return }
             await viewModel.fetchNotices()
         }
-        .onChange(of: staffContextSignature) { _, _ in
-            applyUserContext()
-            Task { await viewModel.fetchNotices() }
-        }
+        .onChange(of: viewModel.selectedRoleID) { _, _ in resetSearch() }
         .onChange(of: viewModel.selectedTab) { _, _ in resetSearch() }
         .onChange(of: viewModel.selectedScope) { _, _ in resetSearch() }
         .onDisappear {
@@ -97,6 +100,21 @@ public struct StaffNoticeView: View {
     @ViewBuilder
     private var mainContent: some View {
         VStack(spacing: 0) {
+            if viewModel.roles.count > 1
+                || (viewModel.memberRole == .superAdmin && !viewModel.roles.isEmpty) {
+                Picker("조회 직책", selection: Binding(
+                    get: { viewModel.selectedRoleID },
+                    set: { viewModel.selectRole($0) }
+                )) {
+                    if viewModel.memberRole == .superAdmin {
+                        Text("시스템 관리자").tag(nil as String?)
+                    }
+                    ForEach(viewModel.roles, id: \.id) { role in
+                        Text(role.roleType.korean).tag(Optional(role.id))
+                    }
+                }
+                .pickerStyle(.menu)
+            }
             staffTabChips
             if viewModel.availableScopes.count > 1 {
                 Picker("공지 범위", selection: Binding(
@@ -280,8 +298,11 @@ public struct StaffNoticeView: View {
         )
     }
 
-    private var staffContextSignature: String {
-        "\(memberRoleRaw)|\(schoolId)|\(gisuId)"
+    private var staffContextSignature: [AnyHashable] {
+        [
+            NoticeSessionContext(container: viewModel.container, memberId: Int(memberId) ?? 0),
+            memberRoleRaw, schoolId, gisuId,
+        ]
     }
 
     // MARK: - Retry / Reload

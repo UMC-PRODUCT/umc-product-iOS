@@ -108,7 +108,7 @@ struct ThreadMemberListView: View {
                 guard didLeave else { return }
                 onRemoved()
                 // 방까지 함께 접어야 한다 — 한 단계만 pop 하면 이미 나온 스레드의 채팅방이 남는다.
-                pathStore[.community] = NavigationPath()
+                pathStore.popToRoot(.community)
             }
     }
 

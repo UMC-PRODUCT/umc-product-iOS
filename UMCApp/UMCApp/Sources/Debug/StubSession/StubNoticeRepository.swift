@@ -121,6 +121,8 @@ struct StubNoticeRepository: NoticeRepositoryProtocol {
         throw StubSessionError.unsupported(action: "이미지 추가")
     }
 
+    func sendReminderToAllUnread(noticeId: String) async throws {}
+
     func sendReminder(noticeId: String, targetIds: [String]) async throws {
         throw StubSessionError.unsupported(action: "리마인더 발송")
     }

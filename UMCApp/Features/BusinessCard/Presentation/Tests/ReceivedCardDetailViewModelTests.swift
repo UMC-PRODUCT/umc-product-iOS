@@ -16,6 +16,27 @@ import BusinessCardDomain
 @Suite("ReceivedCardDetailViewModel — 교환 맥락 메모·삭제")
 struct ReceivedCardDetailViewModelTests {
 
+    @Test("공개 프로필로 사진·링크만 갱신하고 교환 이메일과 메모를 지킨다")
+    func refreshesPublicFields() async {
+        let initial = makeCard(context: "OT", email: "contact@example.com", github: "github.com/old")
+        let latest = PeerCardPublicFields(
+            avatarURL: "https://example.com/avatar",
+            links: [.instagram: "https://instagram.com/umc", .personal: "https://example.com"]
+        )
+        let sut = makeSUT(card: initial, fetchPeerCard: StubFetchPeerCard(profile: latest))
+
+        await sut.refreshPublicProfile()
+
+        #expect(sut.card.profile.email == "contact@example.com")
+        #expect(sut.card.profile.name == initial.profile.name)
+        #expect(sut.card.profile.github == nil)
+        #expect(sut.card.profile.instagram == latest.links[.instagram])
+        #expect(sut.card.profile.personal == latest.links[.personal])
+        #expect(sut.card.profile.avatarURL == latest.avatarURL)
+        #expect(sut.card.exchangeContext == "OT")
+        #expect(sut.card.exchangedAt == initial.exchangedAt)
+    }
+
     // MARK: - Context
 
     @Test("메모를 적고 확정하면 저장되고 화면 값도 따라 바뀐다")
@@ -105,13 +126,15 @@ private enum StubError: Error {
     case boom
 }
 
-private func makeCard(context: String? = nil) -> ReceivedCard {
+private func makeCard(
+    context: String? = nil, email: String? = nil, github: String? = nil
+) -> ReceivedCard {
     ReceivedCard(
         id: "card-1",
         profile: MyCard(
             memberId: "1", name: "제옹", nickname: "제옹",
             part: .front(type: .ios), generation: "11", university: "중앙대학교",
-            email: nil, github: nil, linkedIn: nil, blog: nil, avatarURL: nil
+            email: email, github: github, linkedIn: nil, blog: nil, avatarURL: nil
         ),
         exchangedAt: Date(timeIntervalSince1970: 0),
         exchangeContext: context,
@@ -124,17 +147,32 @@ private func makeSUT(
     card: ReceivedCard = makeCard(),
     delete: StubDeleteReceivedCard = StubDeleteReceivedCard(),
     update: StubUpdateExchangeContext = StubUpdateExchangeContext(),
-    errorHandler: ErrorHandler = ErrorHandler()
+    errorHandler: ErrorHandler = ErrorHandler(),
+    fetchPeerCard: FetchPeerCardUseCaseProtocol? = nil
 ) -> ReceivedCardDetailViewModel {
     ReceivedCardDetailViewModel(
         card: card,
         deleteReceivedCard: delete,
         updateExchangeContext: update,
-        errorHandler: errorHandler
+        errorHandler: errorHandler,
+        fetchPeerCard: fetchPeerCard
     )
 }
 
 // MARK: - Stub
+
+private struct StubFetchPeerCard: FetchPeerCardUseCaseProtocol {
+    let profile: PeerCardPublicFields
+
+    func execute(memberId: String) async throws -> MyCard {
+        throw StubError.boom
+    }
+
+    func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields {
+        #expect(memberId == "1")
+        return profile
+    }
+}
 
 private final class StubDeleteReceivedCard:
     DeleteReceivedCardUseCaseProtocol, @unchecked Sendable {

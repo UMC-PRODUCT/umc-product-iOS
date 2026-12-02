@@ -108,7 +108,6 @@ struct UMCAppApp: App {
                 .task {
                     appDelegate.configure(
                         container: container,
-                        modelContext: sharedModelContainer.mainContext,
                         deepLinkStore: deepLinkStore,
                         foregroundThreadStore: foregroundThreadStore
                     )

@@ -57,6 +57,8 @@ private final class ListUseCase: NoticeUseCaseProtocol {
     func updateVoteResponse(noticeId: String, optionIds: [String]) async throws {
         throw StubError.unused
     }
+    func sendReminderToAllUnread(noticeId: String) async throws {}
+
     func sendReminder(noticeId: String, targetIds: [String]) async throws {
         throw StubError.unused
     }
@@ -230,6 +232,98 @@ struct NoticeListRegressionTests {
         #expect(requests.last?.0.schoolId == "5")
         #expect(requests.last?.1 == "교내")
         #expect(requests.allSatisfy { $0.0.gisuId == "3" && $0.0.part == nil })
+    }
+
+    @Test func concurrentStaffRolesKeepTheSelectedScopeInListSearchAndPagination() async {
+        let useCase = ListUseCase()
+        var requests = [(NoticeListRequest, String?)]()
+        useCase.handler = { request, keyword in
+            requests.append((request, keyword))
+            return listPage("staff-\(request.page)")
+        }
+        let model = StaffNoticeViewModel(container: listContainer(useCase), errorHandler: ErrorHandler())
+        model.applyUserContext(memberRoleRawValue: ManagementTeam.chapterPresident.rawValue,
+                               schoolId: "99", gisuId: "3")
+        model.applyActiveRoles([
+            ProfileRole(
+                id: "101", gisu: "11", gisuId: "3", roleType: .chapterPresident,
+                organizationType: .chapter, organizationId: "11"
+            ),
+            ProfileRole(
+                id: "102", gisu: "11", gisuId: "3", roleType: .schoolPresident,
+                organizationType: .school, organizationId: "5"
+            ),
+            ProfileRole(
+                id: "103", gisu: "10", gisuId: "2", roleType: .centralPresident,
+                organizationType: .central, organizationId: nil
+            ),
+        ])
+        #expect(model.roles.map(\.id) == ["101", "102"])
+        #expect(model.availableScopes == [.central])
+        #expect(!model.accessibleTabs.contains(.centralMember))
+        await model.fetchNotices()
+        #expect(requests.last?.0.challengerRoleId == "101")
+        #expect(requests.last?.0.schoolId == nil)
+
+        model.selectRole("102")
+        #expect(model.availableScopes == [.central, .school])
+        model.selectScope(.school)
+        await Task.yield()
+        await model.searchNotices(keyword: "본교")
+        #expect(requests.last?.0.challengerRoleId == "102")
+        #expect(requests.last?.0.schoolId == "5")
+        #expect(requests.last?.1 == "본교")
+        if let item = model.noticeItems.value?.last {
+            await model.loadNextPageIfNeeded(currentItem: item)
+        }
+        #expect(requests.last?.0.page == 1)
+        #expect(requests.last?.0.challengerRoleId == "102")
+        #expect(requests.last?.0.schoolId == "5")
+        #expect(requests.last?.1 == "본교")
+
+        useCase.handler = { request, keyword in
+            requests.append((request, keyword))
+            throw NetworkError.requestFailed(statusCode: 403, data: nil)
+        }
+        await model.searchNotices(keyword: "다시 검색")
+        #expect(model.hasNoAccessFromServer)
+        #expect(model.selectedRoleID == "102")
+        #expect(requests.suffix(1).allSatisfy { $0.0.challengerRoleId == "102" })
+    }
+
+    @Test func staleStaffSearchNeverReplacesAnotherRolesResults() async {
+        let useCase = ListUseCase()
+        var oldSearch: CheckedContinuation<NoticePage, Error>?
+        useCase.handler = { request, keyword in
+            if keyword == "이전" {
+                return try await withCheckedThrowingContinuation { oldSearch = $0 }
+            }
+            return listPage(request.challengerRoleId ?? "default", hasNext: false)
+        }
+        let model = StaffNoticeViewModel(container: listContainer(useCase), errorHandler: ErrorHandler())
+        model.applyUserContext(memberRoleRawValue: ManagementTeam.chapterPresident.rawValue,
+                               schoolId: "5", gisuId: "3")
+        model.applyActiveRoles([
+            ProfileRole(
+                id: "101", gisu: "11", gisuId: "3", roleType: .chapterPresident,
+                organizationType: .chapter, organizationId: "11"
+            ),
+            ProfileRole(
+                id: "102", gisu: "11", gisuId: "3", roleType: .schoolPresident,
+                organizationType: .school, organizationId: "5"
+            ),
+        ])
+        let search = Task { await model.searchNotices(keyword: "이전") }
+        while oldSearch == nil { await Task.yield() }
+
+        model.selectRole("102")
+        while model.noticeItems.value?.first?.noticeId != "102" { await Task.yield() }
+        oldSearch?.resume(returning: listPage("stale"))
+        await search.value
+
+        #expect(model.noticeItems.value?.map(\.noticeId) == ["102"])
+        #expect(model.pagingState.currentPage == 0)
+        #expect(!model.isSearchMode)
     }
 
     @Test("운영진 특정 기수는 역매핑하며 전체·알 수 없는 기수를 구분한다")

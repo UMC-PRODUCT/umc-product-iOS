@@ -35,6 +35,27 @@ struct NoticeListQueryTests {
         )
     }
 
+    @Test func selectedRoleIsIncludedInListAndSearchQueries() {
+        let request = NoticeListRequest(
+            gisuId: "7", chapterId: nil, schoolId: "5", part: nil,
+            noticeTab: "SCHOOL_CORE", challengerRoleId: "42", page: 1, size: 20, sort: []
+        )
+        let query = NoticeListQuery(from: request)
+        #expect(query.toParameters["challengerRoleId"] as? String == "42")
+        #expect(query.toParameters(addingKeyword: "본문")["challengerRoleId"] as? String == "42")
+        #expect(makeQuery().toParameters["challengerRoleId"] == nil)
+    }
+
+    @Test func allReminderIsABodylessPost() {
+        let router = NoticeRouter.sendReminderToAllUnread(noticeId: "42")
+        #expect(router.path == "/api/v1/notices/42/reminders/all")
+        #expect(router.method.rawValue == "POST")
+        guard case .requestPlain = router.task else {
+            Issue.record("전체 재알림은 본문 없이 전송해야 합니다")
+            return
+        }
+    }
+
     // MARK: - Required Parameters
 
     @Test("필수 파라미터(gisuId·noticeTab·page·size)는 항상 전송된다")

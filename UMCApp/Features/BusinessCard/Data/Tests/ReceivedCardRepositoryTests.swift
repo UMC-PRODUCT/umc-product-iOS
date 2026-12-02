@@ -60,7 +60,10 @@ struct ReceivedCardRepositoryTests {
                 memberId: memberId, name: name, nickname: "\(name)닉",
                 part: .design, generation: "11", university: "중앙대학교",
                 email: nil, github: nil, linkedIn: "linkedin.com/in/\(memberId)",
-                blog: nil, avatarURL: nil
+                blog: nil,
+                instagram: "https://instagram.com/umc",
+                personal: "https://example.com/\(memberId)",
+                avatarURL: nil
             ),
             exchangedAt: Date(), exchangeContext: "OT에서 교환"
         )
@@ -76,6 +79,8 @@ struct ReceivedCardRepositoryTests {
         #expect(all.first?.profile.name == "상대")
         #expect(all.first?.profile.part == .design)
         #expect(all.first?.profile.linkedIn == "linkedin.com/in/7")
+        #expect(all.first?.profile.instagram == "https://instagram.com/umc")
+        #expect(all.first?.profile.personal == "https://example.com/7")
     }
 
     /// 못 읽은 파트를 `ADMIN` 으로 눌러 저장하면 **원본이 영영 사라진다.** 나중에 파싱

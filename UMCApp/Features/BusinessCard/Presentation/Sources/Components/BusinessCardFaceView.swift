@@ -326,18 +326,25 @@ public struct BusinessCardFaceView: View {
     }
 
     private var frontFace: some View {
-        faceLayout {
-            if !style.showsLicense { avatar }
-            VStack(alignment: .leading, spacing: Metrics.faceBlockSpacing) {
-                identityBlock
-                issuerRow
+        Group {
+            if style.showsLicense {
+                faceLayout { frontText }
+            } else {
+                businessCardProfile(showsBack: false)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // 이름·파트·학교·기수가 따로 읽히면 누구 명함인지 조립해야 알 수 있다.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.frontFaceAccessibilityLabel)
+    }
+
+    private var frontText: some View {
+        VStack(alignment: .leading, spacing: Metrics.faceBlockSpacing) {
+            identityBlock
+            issuerRow
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// 이름 행 아래에 파트 행을 둔다 (#1374).
@@ -412,7 +419,11 @@ public struct BusinessCardFaceView: View {
     /// 중간에서 끊기고("Enginee / r") 이름·학교·이메일이 말줄임된다. 글자 크기에 상한을 두지
     /// 않는 건 명함 화면이 AX5 까지 늘어나도록 맞춘 결정(#1234)을 따르기 위해서다.
     private var faceLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
+        Self.faceLayout(for: dynamicTypeSize)
+    }
+
+    static func faceLayout(for size: DynamicTypeSize) -> AnyLayout {
+        size.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Metrics.contentSpacing))
             : AnyLayout(HStackLayout(alignment: .center, spacing: Metrics.contentSpacing))
     }
@@ -456,13 +467,24 @@ public struct BusinessCardFaceView: View {
                 }
             }
         case .businessCard:
-            if card.backFaceContacts.isEmpty {
+            businessCardProfile(showsBack: true)
+        }
+    }
+
+    private func businessCardProfile(showsBack: Bool) -> some View {
+        let isEmpty = card.backFaceContacts.isEmpty
+        return BusinessCardProfileLayout(
+            layout: faceLayout,
+            face: showsBack ? (isEmpty ? .empty : .contacts) : .front
+        ) {
+            avatar
+        } profile: {
+            frontText
+        } details: {
+            if isEmpty {
                 emptyContacts
             } else {
-                faceLayout {
-                    avatar
-                    contactRows
-                }
+                contactRows
             }
         }
     }
@@ -815,6 +837,46 @@ public struct BusinessCardFaceView: View {
                 let velocity = pan.velocity(in: pan.view)
                 return abs(velocity.x) > abs(velocity.y)
             }
+        }
+    }
+}
+
+// MARK: - Business Card Profile Layout
+
+struct BusinessCardProfileLayout<Avatar: View, Profile: View, Details: View>: View {
+    enum Face {
+        case front
+        case contacts
+        case empty
+    }
+
+    let layout: AnyLayout
+    let face: Face
+    @ViewBuilder let avatar: () -> Avatar
+    @ViewBuilder let profile: () -> Profile
+    @ViewBuilder let details: () -> Details
+
+    var body: some View {
+        switch face {
+        case .front:
+            front
+        case .contacts:
+            layout {
+                avatar()
+                // 앞면 글자 묶음으로 사진 위치와 몸통 높이를 정한다.
+                profile().hidden().accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) { details() }
+            }
+        case .empty:
+            front.hidden().accessibilityHidden(true)
+                .overlay { details() }
+        }
+    }
+
+    private var front: some View {
+        layout {
+            avatar()
+            profile()
         }
     }
 }

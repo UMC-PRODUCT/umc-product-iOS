@@ -7,7 +7,7 @@
 
 import Foundation
 
-/// 상대 명함 조회 경계 (QR 딥링크 스캔 전용).
+/// 상대 명함 조회와 이미 받은 명함의 공개 정보 갱신 경계.
 ///
 /// QR 딥링크(`umc://card/{memberId}`)는 **memberId 하나만** 싣는다. 명함 내용은 QR 안에
 /// 없으므로, 스캔한 쪽이 이 경계로 서버에 물어봐야 명함이 완성된다.
@@ -22,4 +22,16 @@ public protocol PeerCardRepositoryProtocol: Sendable {
     /// - Parameter memberId: QR 딥링크에서 파싱한 식별자 (서버 응답 정수라 `String`)
     /// - Returns: 서버 공개 프로필로 복원한 명함. `email`은 서버가 마스킹하므로 항상 `nil`이다.
     func fetchCard(memberId: String) async throws -> MyCard
+
+    func fetchPublicFields(memberId: String) async throws -> PeerCardPublicFields
+}
+
+public struct PeerCardPublicFields: Equatable, Sendable {
+    public let avatarURL: String?
+    public let links: [CardLinkType: String]
+
+    public init(avatarURL: String?, links: [CardLinkType: String]) {
+        self.avatarURL = avatarURL
+        self.links = links
+    }
 }

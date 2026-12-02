@@ -5,6 +5,7 @@
 //  Created by 이예지 on 6/1/26.
 //
 
+import CoreDomain
 import Foundation
 import UIKit
 import UMCFoundation
@@ -18,9 +19,56 @@ extension NoticeEditorViewModel {
     public var visibleSubCategories: [EditorSubCategory] {
         Self.allowedSubCategories(
             for: selectedCategory,
-            memberRole: memberRole
+            memberRole: challengerRole(for: selectedCategory),
+            allowsCentralOrganizationTargets: allowsCentralOrganizationTargets
         )
     }
+
+    var hasValidCreationTarget: Bool {
+        guard availableCategories.contains(selectedCategory) else { return false }
+        switch selectedCategory {
+        case .all:
+            return true
+        case .branch:
+            return resolvedGisuIdValue > 0 && (Int(challengerChapterID ?? "") ?? 0) > 0
+        case .school:
+            return resolvedGisuIdValue > 0 && subCategorySelection.selectedSchool != nil
+        case .central, .part, .management:
+            return resolvedGisuIdValue > 0
+        }
+    }
+
+    var challengerChapterID: String? {
+        guard let activeWriteRoles else { return userChapterId }
+        return activeWriteRoles.first {
+            $0.roleType == .chapterPresident && $0.organizationType == .chapter
+        }?.organizationId
+    }
+
+    private var challengerSchoolIDs: Set<String> {
+        guard let activeWriteRoles else { return [String(schoolId)] }
+        return Set(activeWriteRoles.compactMap { role in
+            guard role.organizationType == .school,
+                  Self.challengerCategories(for: role.roleType).contains(.school) else {
+                return nil
+            }
+            return role.organizationId
+        })
+    }
+
+    private var allowsCentralOrganizationTargets: Bool {
+        isExpandedWritePolicyEnabled && activeWriteRoles?.contains {
+            Self.canWriteAcrossOrganizations($0.roleType)
+        } == true
+    }
+
+    private func challengerRole(for category: EditorMainCategory) -> ManagementTeam? {
+        guard let activeWriteRoles, memberRole != .superAdmin else { return memberRole }
+        return activeWriteRoles.map(\.roleType).filter {
+            Self.challengerCategories(for: $0).contains(category)
+        }.max()
+    }
+
 
     public var shouldShowTargetExclusivityHint: Bool {
         visibleSubCategories.contains(.branch) && visibleSubCategories.contains(.school)
@@ -36,20 +84,21 @@ extension NoticeEditorViewModel {
 
     /// 멤버 역할 기준으로 메인 카테고리/서브카테고리 정책을 갱신합니다.
     public func applyMemberRole(_ memberRoleRawValue: String) {
-        memberRole = ManagementTeam(rawValue: memberRoleRawValue)
+        let role = ManagementTeam(rawValue: memberRoleRawValue)
+        guard memberRole != role else { return }
+        memberRole = role
         applyEditorPolicyAndReloadTargets()
     }
 
     /// 뷰에서 사용자 컨텍스트(AppStorage)를 전달받아 반영합니다.
     public func updateUserContext(gisuId: String, chapterId: String) {
+        if userGisuId != gisuId || userChapterId != chapterId {
+            resetTargetSelection()
+        }
         userGisuId = gisuId
         userChapterId = chapterId
         refreshSelectedGenerationValue()
-
-        normalizeSelectionForCurrentCategory()
-        Task { @MainActor in
-            await loadTargetOptions()
-        }
+        reloadTargetOptions()
     }
 
     /// View 계층의 ErrorHandler를 바인딩합니다.
@@ -76,121 +125,86 @@ extension NoticeEditorViewModel {
     /// 현재 메인 카테고리에 맞는 타겟 목록을 조회합니다.
     @MainActor
     public func loadTargetOptions() async {
+        let revision = targetOptionsRevision
+        let category = selectedCategory
+        let gisuId = resolvedGisuId
+        let hasGisu = resolvedGisuIdValue > 0
+        let allowsOrganizations = allowsCentralOrganizationTargets
+        let schoolIDs = challengerSchoolIDs
         targetOptionsState = .loading
 
         do {
-            switch selectedCategory {
-            case .all:
-                branchOptions = []
-                schoolOptions = try await targetUseCase.fetchAllSchools()
-            case .central:
-                let canSelectBranch = visibleSubCategories.contains(.branch)
-                let canSelectSchool = visibleSubCategories.contains(.school)
-                let hasResolvedGisu = resolvedGisuIdValue > 0
-
-                if canSelectBranch, canSelectSchool {
-                    async let branches = hasResolvedGisu
-                        ? targetUseCase.fetchBranches(gisuId: String(resolvedGisuId))
-                        : targetUseCase.fetchAllBranches()
-                    async let schools = hasResolvedGisu
-                        ? targetUseCase.fetchSchools(gisuId:  String(resolvedGisuId))
-                        : targetUseCase.fetchAllSchools()
-                    branchOptions = try await branches
-                    schoolOptions = try await schools
-                } else if canSelectBranch {
-                    branchOptions = try await (
-                        hasResolvedGisu
-                        ? targetUseCase.fetchBranches(gisuId:  String(resolvedGisuId))
-                        : targetUseCase.fetchAllBranches()
-                    )
-                    schoolOptions = []
-                } else if canSelectSchool {
-                    branchOptions = []
-                    schoolOptions = try await (
-                        hasResolvedGisu
-                        ? targetUseCase.fetchSchools(gisuId:  String(resolvedGisuId))
-                        : targetUseCase.fetchAllSchools()
-                    )
-                } else {
-                    branchOptions = []
-                    schoolOptions = []
-                }
-            case .branch:
-                if visibleSubCategories.contains(.branch) {
-                    if memberRole == .chapterPresident, let chapterId = userChapterId, (Int(chapterId) ?? 0) > 0 {
-                        let allBranches = try await (
-                            resolvedGisuIdValue > 0
-                            ? targetUseCase.fetchBranches(gisuId:  String(resolvedGisuId))
-                            : targetUseCase.fetchAllBranches()
-                        )
-                        branchOptions = allBranches.filter { $0.id == String(chapterId) }
-                        if subCategorySelection.selectedBranch == nil,
-                           let ownChapter = branchOptions.first {
-                            subCategorySelection.selectedBranch = ownChapter
-                            subCategorySelection.selectedSubCategories.insert(.branch)
-                        }
-                    } else {
-                        branchOptions = try await (
-                            resolvedGisuIdValue > 0
-                            ? targetUseCase.fetchBranches(gisuId:  String(resolvedGisuId))
-                            : targetUseCase.fetchAllBranches()
-                        )
-                    }
-                } else {
-                    branchOptions = []
-                }
-                if visibleSubCategories.contains(.school) {
-                    schoolOptions = try await targetUseCase.fetchSchools(
-                        inChapterId: String(resolvedChapterId),
-                        gisuId: String(resolvedGisuId)
-                    )
-                } else {
-                    schoolOptions = []
-                }
-            case .school:
-                branchOptions = []
-                if visibleSubCategories.contains(.school) {
-                    schoolOptions = try await (
-                        resolvedGisuIdValue > 0
-                        ? targetUseCase.fetchSchools(gisuId: String(resolvedGisuId))
-                        : targetUseCase.fetchAllSchools()
-                    )
-                } else {
-                    schoolOptions = []
-                }
-            case .part:
-                branchOptions = []
-                schoolOptions = []
-            case .management:
-                branchOptions = []
-                schoolOptions = []
+            let options: (branches: [NoticeTargetOption], schools: [NoticeTargetOption])
+            switch category {
+            case .central where allowsOrganizations && hasGisu:
+                async let branches = targetUseCase.fetchBranches(gisuId: gisuId)
+                async let schools = targetUseCase.fetchSchools(gisuId: gisuId)
+                options = try await (branches, schools)
+            case .school where hasGisu:
+                let schools = try await targetUseCase.fetchSchools(gisuId: gisuId)
+                options = ([], schools.filter { schoolIDs.contains($0.id) })
+            default:
+                options = ([], [])
+            }
+            guard revision == targetOptionsRevision, !Task.isCancelled else { return }
+            branchOptions = options.branches
+            schoolOptions = options.schools
+            if category == .school, options.schools.count == 1,
+               subCategorySelection.selectedSchool == nil {
+                subCategorySelection.selectedSchool = options.schools.first
+                subCategorySelection.selectedSubCategories.insert(.school)
             }
             targetOptionsState = .loaded(true)
-        } catch let error as DomainError {
-            targetOptionsState = .failed(.domain(error))
-            handleError(error, action: "loadTargetOptions")
-        } catch let error as NetworkError {
-            targetOptionsState = .failed(.network(error))
-            handleError(error, action: "loadTargetOptions")
-        } catch let error as RepositoryError {
-            targetOptionsState = .failed(.repository(error))
-            handleError(error, action: "loadTargetOptions")
         } catch {
-            targetOptionsState = .failed(.unknown(message: error.localizedDescription))
+            guard revision == targetOptionsRevision, !Task.isCancelled else { return }
+            if let domainError = error as? DomainError {
+                targetOptionsState = .failed(.domain(domainError))
+            } else {
+                targetOptionsState = .failed(AppError.from(error))
+            }
             handleError(error, action: "loadTargetOptions")
         }
 
         normalizeSelectionForCurrentCategory()
     }
 
-    /// 메인 카테고리를 선택하고 해당 타겟 옵션을 로드합니다.
     public func selectCategory(_ category: EditorMainCategory) {
-        guard availableCategories.contains(category) else { return }
+        guard availableCategories.contains(category), category != selectedCategory else { return }
         selectedCategory = category
-        normalizeSelectionForCurrentCategory()
-        Task { @MainActor in
-            await loadTargetOptions()
+        resetTargetSelection()
+        reloadTargetOptions()
+    }
+
+    @MainActor
+    func loadChallengerWritePolicy() async {
+        guard !isEditMode else { return }
+        writeContextRevision += 1
+        let revision = writeContextRevision
+        let session = currentCreationSession
+        let repository = container.resolveIfRegistered(ActiveMemberRolesRepository.self)
+        let policy = container.resolveIfRegistered(NoticeEditorPolicyAvailability.self)
+        async let roles = try? repository?.fetchActiveMemberRoles()
+        async let expanded = policy?.isExpandedWritePolicyEnabled() ?? false
+        let (activeRoles, isExpanded) = await (roles, expanded)
+        guard revision == writeContextRevision, session == currentCreationSession,
+              !Task.isCancelled else { return }
+        applyChallengerWritePolicy(roles: activeRoles, expanded: isExpanded)
+    }
+
+    func applyChallengerWritePolicy(roles: [ProfileRole]?, expanded: Bool) {
+        if activeWriteRoles != roles || isExpandedWritePolicyEnabled != expanded {
+            resetTargetSelection()
         }
+        activeWriteRoles = roles
+        isExpandedWritePolicyEnabled = expanded
+        applyEditorPolicyAndReloadTargets()
+    }
+
+    func resetChallengerWritePolicy() {
+        guard !isTargetLocked else { return }
+        writeContextRevision += 1
+        resetTargetSelection()
+        applyChallengerWritePolicy(roles: nil, expanded: false)
     }
 
     /// 서브카테고리 토글
@@ -390,36 +404,37 @@ extension NoticeEditorViewModel {
         for _: OrganizationType?,
         memberRole: ManagementTeam?
     ) -> [EditorMainCategory] {
-        guard let role = memberRole else { return [] }
+        challengerCategories(for: memberRole) + staffCategories(for: memberRole)
+    }
 
-        var categories: [EditorMainCategory] = []
-
+    private static func challengerCategories(for role: ManagementTeam?) -> [EditorMainCategory] {
         switch role {
-        case .superAdmin, .centralPresident, .centralVicePresident:
-            categories = [.all, .central]
-        case .centralOperatingTeamMember, .centralEducationTeamMember:
-            categories = [.central]
-        case .chapterPresident:
-            categories = [.branch]
-        case .schoolPresident, .schoolVicePresident:
-            categories = [.school]
-        case .schoolPartLeader:
-            categories = [.school]
-        case .schoolEtcAdmin, .challenger:
-            return []
+        case .superAdmin, .centralPresident, .centralVicePresident: [.all, .central]
+        case .centralOperatingTeamMember, .centralEducationTeamMember: [.central]
+        case .chapterPresident: [.branch]
+        case .schoolPresident, .schoolVicePresident, .schoolPartLeader: [.school]
+        case .schoolEtcAdmin, .challenger, nil: []
         }
+    }
 
-        if role.canWriteCentralAllNotice {
-            categories.append(.management(.centralAll))
-        }
-        if role.canWriteSchoolCoreNotice {
-            categories.append(.management(.schoolCore))
-        }
+    private static func staffCategories(for role: ManagementTeam?) -> [EditorMainCategory] {
+        guard let role else { return [] }
+        var categories: [EditorMainCategory] = []
+        if role.canWriteCentralAllNotice { categories.append(.management(.centralAll)) }
+        if role.canWriteSchoolCoreNotice { categories.append(.management(.schoolCore)) }
         if role.canWriteSchoolPartLeaderNotice {
             categories.append(.management(.schoolPartLeader))
         }
-
         return categories
+    }
+
+    private static func canWriteAcrossOrganizations(_ role: ManagementTeam) -> Bool {
+        switch role {
+        case .superAdmin, .centralPresident, .centralVicePresident, .centralOperatingTeamMember:
+            true
+        default:
+            false
+        }
     }
 
     /// 레거시 시그니처 유지용 래퍼입니다.
@@ -453,13 +468,14 @@ private extension NoticeEditorViewModel {
     /// - `.school`: SCHOOL_CORE는 학교 단위, SCHOOL_PART_LEADER는 파트 지정 필요
     static func allowedSubCategories(
         for category: EditorMainCategory,
-        memberRole: ManagementTeam?
+        memberRole: ManagementTeam?,
+        allowsCentralOrganizationTargets: Bool
     ) -> [EditorSubCategory] {
         switch category {
         case .all:
             return []
         case .central:
-            return [.branch, .school, .part]
+            return allowsCentralOrganizationTargets ? [.branch, .school, .part] : [.part]
         case .branch:
             return [.all, .part]
         case .school:
@@ -479,27 +495,41 @@ private extension NoticeEditorViewModel {
 
     /// 역할 변경 시 에디터 정책(카테고리/서브카테고리)을 재적용하고 타겟 옵션을 다시 로드합니다.
     func applyEditorPolicyAndReloadTargets() {
-        let categories = Self.availableCategories(
-            for: organizationType,
-            memberRole: memberRole
-        )
-
-        if categories != availableCategories {
-            availableCategories = categories
+        guard !isTargetLocked else { return }
+        var categories = Self.challengerCategories(for: memberRole)
+        if let activeWriteRoles, memberRole != .superAdmin {
+            let ownedCategories = activeWriteRoles.flatMap {
+                Self.challengerCategories(for: $0.roleType)
+            }
+            categories = [.all, .central, .branch, .school].filter(ownedCategories.contains)
+            if allowsCentralOrganizationTargets, !categories.contains(.all) {
+                categories.insert(.all, at: 0)
+            }
         }
+        categories += Self.staffCategories(for: memberRole)
+        availableCategories = categories
 
-        if !availableCategories.contains(selectedCategory) {
-            selectedCategory = availableCategories.first ?? .branch
+        if !categories.contains(selectedCategory) {
+            selectedCategory = categories.first ?? .central
         }
 
         normalizeSelectionForCurrentCategory()
-
-        Task { @MainActor in
-            await loadTargetOptions()
-        }
+        reloadTargetOptions()
     }
 
-    /// 현재 카테고리에 맞지 않는 서브카테고리 선택을 정리하고 일관된 상태로 보정합니다.
+    func resetTargetSelection() {
+        subCategorySelection = EditorSubCategorySelection()
+        branchOptions = []
+        schoolOptions = []
+        activeSheetType = nil
+    }
+
+    func reloadTargetOptions() {
+        guard !isTargetLocked else { return }
+        targetOptionsRevision += 1
+        Task { @MainActor in await loadTargetOptions() }
+    }
+
     func normalizeSelectionForCurrentCategory() {
         let allowed = Set(visibleSubCategories)
         subCategorySelection.selectedSubCategories = subCategorySelection

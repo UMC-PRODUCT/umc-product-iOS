@@ -35,7 +35,6 @@ public struct MyCard: Equatable, Hashable, Sendable {
     public let github: String?
     public let linkedIn: String?
     public let blog: String?
-    /// 명함 뒷면에만 쓰는 링크. 기기 간 교환 페이로드와 받은 명함 저장소에는 아직 싣지 않는다 (#1679).
     public let instagram: String?
     public let personal: String?
     public let avatarURL: String?

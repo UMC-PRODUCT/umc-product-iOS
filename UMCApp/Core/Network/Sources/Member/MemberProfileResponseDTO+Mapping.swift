@@ -32,18 +32,7 @@ extension MemberProfileResponseDTO {
             (Int($0.gisu) ?? 0) < (Int($1.gisu) ?? 0)
         }
 
-        let profileRoles = roles.map {
-            ProfileRole(
-                id: $0.id,
-                challengerId: $0.challengerId,
-                gisu: $0.gisu,
-                gisuId: $0.gisuId,
-                roleType: $0.roleType,
-                organizationType: $0.organizationType,
-                organizationId: $0.organizationId,
-                responsiblePart: $0.responsiblePart
-            )
-        }
+        let profileRoles = roles.map { $0.toDomain() }
 
         let domainChallengerRecords = challengerRecords.map { record in
             ProfileChallengerRecord(
@@ -220,5 +209,21 @@ private extension String {
     var nonEmpty: String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+
+extension MemberProfileRoleDTO {
+    public func toDomain() -> ProfileRole {
+        ProfileRole(
+            id: id,
+            challengerId: challengerId,
+            gisu: gisu,
+            gisuId: gisuId,
+            roleType: roleType,
+            organizationType: organizationType,
+            organizationId: organizationId,
+            responsiblePart: responsiblePart
+        )
     }
 }

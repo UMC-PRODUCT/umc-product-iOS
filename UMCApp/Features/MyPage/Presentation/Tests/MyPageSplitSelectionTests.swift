@@ -13,13 +13,11 @@ import Testing
 struct MyPageSplitSelectionTests {
     @Test("개요와 알고 있는 읽기 전용 상세만 교체한다")
     func allowsOverviewAndKnownReadOnlyDetail() {
-        #expect(MyPageSplitSelection.canReplace(path: NavigationPath(), knownReadOnlyPath: nil))
-        var certificates = NavigationPath()
-        certificates.append(MyPageDestination.certificates)
+        #expect(MyPageSplitSelection.canReplace(path: NavigationPath(), root: nil))
         #expect(MyPageSplitSelection.canReplace(
-            path: certificates, knownReadOnlyPath: certificates
+            path: NavigationPath(), root: AnyHashable(MyPageDestination.certificates)
         ))
-        #expect(!MyPageSplitSelection.canReplace(path: certificates, knownReadOnlyPath: nil))
+        #expect(!MyPageSplitSelection.canReplace(path: NavigationPath(), root: "other"))
     }
 
     @Test("설정과 계정 편집은 읽기 전용으로 간주하지 않는다")
@@ -33,10 +31,10 @@ struct MyPageSplitSelectionTests {
 
     @Test("읽기 전용 화면 위에 쌓인 새 경로는 보존한다")
     func protectsNestedRoute() {
-        var original = NavigationPath()
-        original.append(MyPageDestination.certificates)
-        var nested = original
+        var nested = NavigationPath()
         nested.append(MyPageDestination.changeEmail)
-        #expect(!MyPageSplitSelection.canReplace(path: nested, knownReadOnlyPath: original))
+        #expect(!MyPageSplitSelection.canReplace(
+            path: nested, root: AnyHashable(MyPageDestination.certificates)
+        ))
     }
 }

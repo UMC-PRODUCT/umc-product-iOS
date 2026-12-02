@@ -8,7 +8,6 @@
 import CoreRouting
 import Foundation
 import NoticeDomain
-import SwiftUI
 import Testing
 @testable import UMCApp
 
@@ -58,12 +57,12 @@ struct NoticeDeepLinkRoutingTests {
         paths.push("home-detail", on: .home)
         let notice = detail(id: "45")
 
-        let selected = RootTabView.selectNotice(notice, pathStore: paths, replacing: previous)
+        let selected = RootTabView.selectNotice(notice, pathStore: paths)
         #expect(selected)
 
-        var expected = NavigationPath()
-        expected.append(NavigationDestination.notice(.detail(detailItem: notice)))
-        #expect(paths[.notice] == expected)
+        let expected = AnyHashable(NavigationDestination.notice(.detail(detailItem: notice)))
+        #expect(paths.detailRoot(of: .notice) == expected)
+        #expect(paths[.notice].isEmpty)
         #expect(paths.depth(of: .home) == 1)
         #expect(paths.selectedTab == .notice)
     }
@@ -75,10 +74,11 @@ struct NoticeDeepLinkRoutingTests {
             NavigationDestination.notice(.editor(mode: .create, selectedGisuId: "1")),
             on: .notice
         )
-        let editorPath = paths[.notice]
+        let editorRoot = paths.detailRoot(of: .notice)
 
         #expect(!RootTabView.selectNotice(detail(id: "45"), pathStore: paths))
-        #expect(paths[.notice] == editorPath)
+        #expect(paths.detailRoot(of: .notice) == editorRoot)
+        #expect(paths[.notice].isEmpty)
     }
 
     @Test
@@ -93,11 +93,11 @@ struct NoticeDeepLinkRoutingTests {
         let editorPath = paths[.notice]
 
         #expect(!RootTabView.selectNotice(
-            detail(id: "45"), pathStore: paths, replacing: previous
+            detail(id: "45"), pathStore: paths
         ))
         #expect(paths[.notice] == editorPath)
         paths[.notice].removeLast()
-        #expect(RootTabView.canSelectNotice(pathStore: paths, replacing: previous))
+        #expect(RootTabView.canSelectNotice(pathStore: paths))
     }
 
     private func detail(id: String) -> NoticeDetail {

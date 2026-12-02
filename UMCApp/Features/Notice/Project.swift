@@ -16,6 +16,7 @@ let project = featureProject(
     domainDestinations: [.iPhone, .appleWatch],
     domainDeploymentTargets: .multiplatform(iOS: "26.4", watchOS: "26.4"),
     presentationExtraDependencies: [
+        .project(target: "CoreRouting", path: .relativeToRoot("Core/Routing")),
         .project(target: "CoreDI", path: .relativeToRoot("Core/DI")),
         // `UserSessionManager`(#957 후속으로 CoreDomain에 승격)를 사용한다.
         .project(target: "CoreDomain", path: .relativeToRoot("Core/Domain")),

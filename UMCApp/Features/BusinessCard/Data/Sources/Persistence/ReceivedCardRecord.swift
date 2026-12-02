@@ -47,6 +47,8 @@ public final class ReceivedCardRecord {
     public var github: String?
     public var linkedIn: String?
     public var blog: String?
+    public var instagram: String?
+    public var personal: String?
     public var avatarURL: String?
     public var exchangedAt: Date = Date()
     public var exchangeContext: String?
@@ -87,6 +89,8 @@ public final class ReceivedCardRecord {
         github: String?,
         linkedIn: String?,
         blog: String?,
+        instagram: String? = nil,
+        personal: String? = nil,
         avatarURL: String?,
         exchangedAt: Date,
         exchangeContext: String?,
@@ -107,6 +111,8 @@ public final class ReceivedCardRecord {
         self.github = github
         self.linkedIn = linkedIn
         self.blog = blog
+        self.instagram = instagram
+        self.personal = personal
         self.avatarURL = avatarURL
         self.exchangedAt = exchangedAt
         self.exchangeContext = exchangeContext

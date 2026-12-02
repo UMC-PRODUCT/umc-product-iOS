@@ -87,6 +87,11 @@ public final class RemoteConfigService: RemoteConfigServiceProtocol {
         return lastConfig.withLock { $0 }?.toMinimumSupportedVersion()
     }
 
+    public func isExpandedNoticeWritePolicyEnabled(forHost host: String) async -> Bool {
+        await refresh()
+        return lastConfig.withLock { $0 }?.isExpandedNoticeWritePolicyEnabled(forHost: host) == true
+    }
+
     public func fetchNotices() async -> [RemoteNotice] {
         await refresh()
         return lastConfig.withLock { $0 }?.toNotices() ?? []

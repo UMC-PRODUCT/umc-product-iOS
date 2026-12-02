@@ -15,6 +15,14 @@ private struct GenerationRepository: ChallengerGenRepositoryProtocol {
 }
 private final class WriteUseCase: NoticeUseCaseProtocol {
     var createCount = 0
+    var detailFetchCount = 0
+    var detailError: Error?
+    var createError: Error?
+    var imageUpload: CheckedContinuation<String, Never>?
+    var linkUpdate: CheckedContinuation<Void, Never>?
+    var waitsForLinkUpdate = false
+    var updateCount = 0
+    var targetInfo: NoticeTargetInfo?
     var voteCount = 0
     var failLinks = false
     var failVote = false
@@ -32,7 +40,7 @@ private final class WriteUseCase: NoticeUseCaseProtocol {
         )
     }
     func uploadNoticeAttachmentImage(imageData: Data, fileName: String?) async throws -> String {
-        fatalError("Unexpected call")
+        await withCheckedContinuation { imageUpload = $0 }
     }
     func createNotice(
         title: String,
@@ -43,6 +51,8 @@ private final class WriteUseCase: NoticeUseCaseProtocol {
         imageIds: [String]
     ) async throws -> NoticeDetail {
         createCount += 1
+        self.targetInfo = targetInfo
+        if let createError { throw createError }
         return detail
     }
     func addVote(
@@ -84,6 +94,8 @@ private final class WriteUseCase: NoticeUseCaseProtocol {
     func updateVoteResponse(noticeId: String, optionIds: [String]) async throws {
         fatalError("Unexpected call")
     }
+    func sendReminderToAllUnread(noticeId: String) async throws {}
+
     func sendReminder(noticeId: String, targetIds: [String]) async throws {
         fatalError("Unexpected call")
     }
@@ -91,11 +103,15 @@ private final class WriteUseCase: NoticeUseCaseProtocol {
         noticeId: String,
         title: String,
         content: String
-    ) async throws -> NoticeDetail { return detail }
+    ) async throws -> NoticeDetail {
+        updateCount += 1
+        return detail
+    }
     func updateLinks(
         noticeId: String,
         links: [String]
     ) async throws -> NoticeDetail {
+        if waitsForLinkUpdate { await withCheckedContinuation { linkUpdate = $0 } }
         if failLinks {
             failLinks = false
             throw Failure.injected
@@ -116,7 +132,11 @@ private final class WriteUseCase: NoticeUseCaseProtocol {
     func getAllNotices(request: NoticeListRequest) async throws -> NoticePage {
         fatalError("Unexpected call")
     }
-    func getDetailNotice(noticeId: String) async throws -> NoticeDetail { return detail }
+    func getDetailNotice(noticeId: String) async throws -> NoticeDetail {
+        detailFetchCount += 1
+        if let detailError { throw detailError }
+        return detail
+    }
     func getReadStatics(noticeId: String) async throws -> NoticeReadStatics {
         fatalError("Unexpected call")
     }
@@ -135,14 +155,30 @@ private final class WriteUseCase: NoticeUseCaseProtocol {
     func deleteVote(noticeId: String) async throws { fatalError("Unexpected call") }
 }
 
-@Suite("Notice editor write recovery")
+private struct EmptyEditorTargets: NoticeEditorTargetUseCaseProtocol {
+    func fetchSelectableParts() async throws -> [NoticeSelectablePart] { [] }
+    func fetchAllBranches() async throws -> [NoticeTargetOption] { [] }
+    func fetchBranches(gisuId: String) async throws -> [NoticeTargetOption] { [] }
+    func fetchBranchName(chapterId: String) async throws -> String { "" }
+    func fetchAllSchools() async throws -> [NoticeTargetOption] { [] }
+    func fetchSchools(gisuId: String) async throws -> [NoticeTargetOption] { [] }
+    func fetchSchools(
+        inChapterId chapterId: String, gisuId: String
+    ) async throws -> [NoticeTargetOption] { [] }
+}
+
+@Suite("Notice editor write recovery", .timeLimit(.minutes(1)))
 @MainActor
 struct NoticeEditorWriteTests {
     private func makeEditor(_ useCase: WriteUseCase) -> NoticeEditorViewModel {
         let container = DIContainer()
         container.register(ChallengerGenRepositoryProtocol.self) { GenerationRepository() }
         container.register(NoticeUseCaseProtocol.self) { useCase }
-        let editor = NoticeEditorViewModel(container: container)
+        container.register(UserSessionManager.self) { UserSessionManager() }
+        container.register(NoticeEditorTargetUseCaseProtocol.self) { EmptyEditorTargets() }
+        let editor = NoticeEditorViewModel(
+            container: container, memberRoleRaw: ManagementTeam.centralPresident.rawValue
+        )
         editor.title = "title"
         editor.content = "body"
         return editor
@@ -159,6 +195,121 @@ struct NoticeEditorWriteTests {
             await editor.createNewNotice()
             #expect(editor.createState.value?.id == "42")
         }
+    }
+
+    @Test func postingDoesNotRequireSeparateReadPermission() async {
+        let useCase = WriteUseCase()
+        useCase.detailError = NetworkError.requestFailed(statusCode: 403, data: nil)
+        let editor = makeEditor(useCase)
+
+        await editor.createNewNotice()
+
+        #expect(editor.createState.value?.id == "42")
+        #expect(useCase.createCount == 1)
+        #expect(useCase.detailFetchCount == 0)
+    }
+
+    @Test func generationChangeDuringUploadDoesNotPostBroaderTarget() async {
+        let useCase = WriteUseCase()
+        let editor = makeEditor(useCase)
+        editor.userGisuId = "3"
+        editor.selectedCategory = .central
+        editor.noticeImages = [NoticeImageItem(imageData: Data([1]), isLoading: false)]
+        let submission = Task { await editor.createNewNotice() }
+        while useCase.imageUpload == nil { await Task.yield() }
+        editor.userGisuId = "4"
+        useCase.imageUpload?.resume(returning: UUID().uuidString)
+        await submission.value
+
+        #expect(useCase.createCount == 0)
+        #expect(editor.title == "title")
+        #expect(editor.noticeImages.first?.fileId == nil)
+    }
+
+    @Test func partialPostNeverResumesInAnotherSession() async {
+        let useCase = WriteUseCase()
+        useCase.waitsForLinkUpdate = true
+        let editor = makeEditor(useCase)
+        editor.noticeLinks = [NoticeLinkItem(link: "https://example.com")]
+        editor.noticeImages = [NoticeImageItem(isLoading: false, fileId: UUID().uuidString)]
+        let submission = Task { await editor.createNewNotice() }
+        while useCase.linkUpdate == nil { await Task.yield() }
+        editor.container.resolve(UserSessionManager.self).reset()
+        useCase.linkUpdate?.resume()
+        await submission.value
+        await editor.createNewNotice()
+
+        #expect(useCase.createCount == 1)
+        #expect(useCase.updateCount == 0)
+        #expect(useCase.imageUpdates.isEmpty)
+        #expect(editor.pendingCreatedNotice?.id == "42")
+        #expect(!editor.canSubmit)
+    }
+
+    @Test func expandedOperatingRoleKeepsTargetGisuSeparateFromAuthorityGisu() {
+        let editor = makeEditor(WriteUseCase())
+        editor.memberRole = .centralOperatingTeamMember
+        editor.userGisuId = "3"
+        let activeRole = ProfileRole(
+            id: "1", gisu: "12", gisuId: "8", roleType: .centralOperatingTeamMember,
+            organizationType: .central, organizationId: nil
+        )
+        editor.applyChallengerWritePolicy(roles: [activeRole], expanded: false)
+        #expect(!editor.availableCategories.contains(.all))
+        #expect(editor.visibleSubCategories == [.part])
+        editor.applyChallengerWritePolicy(roles: [activeRole], expanded: true)
+        #expect(editor.visibleSubCategories == [.branch, .school, .part])
+
+        editor.subCategorySelection.selectedSchool = NoticeTargetOption(id: "5", name: "학교")
+        editor.subCategorySelection.selectedParts = [.mobileProductEngineer]
+        let specific = editor.buildTargetInfo()
+        #expect(specific.gisuId == "3" && specific.schoolId == "5" && specific.chapterId == nil)
+        #expect(specific.parts == [.mobileProductEngineer])
+
+        editor.selectCategory(.all)
+        let all = editor.buildTargetInfo()
+        #expect(all.gisuId == "0" && all.noticeTab == "CHALLENGER")
+        #expect(all.schoolId == nil && all.chapterId == nil && all.parts == nil)
+        #expect(editor.subCategorySelection == EditorSubCategorySelection())
+    }
+
+    @Test func educationRoleDoesNotExtendSeparateSchoolRole() {
+        let editor = makeEditor(WriteUseCase())
+        editor.memberRole = .centralEducationTeamMember
+        editor.applyChallengerWritePolicy(roles: [
+            ProfileRole(
+                id: "1", gisu: "12", gisuId: "8", roleType: .centralEducationTeamMember,
+                organizationType: .central, organizationId: nil
+            ),
+            ProfileRole(
+                id: "2", gisu: "12", gisuId: "8", roleType: .schoolPresident,
+                organizationType: .school, organizationId: "5"
+            ),
+        ], expanded: true)
+        #expect(!editor.availableCategories.contains(.all))
+        #expect(editor.availableCategories.contains(.school))
+        #expect(editor.visibleSubCategories == [.part])
+
+        editor.applyChallengerWritePolicy(roles: [], expanded: true)
+        #expect(!editor.availableCategories.contains(.all))
+        #expect(!editor.availableCategories.contains(.central))
+    }
+
+    @Test func deniedCreateKeepsDraftAndSelectedTarget() async {
+        let useCase = WriteUseCase()
+        useCase.createError = NetworkError.requestFailed(statusCode: 403, data: nil)
+        let editor = makeEditor(useCase)
+        editor.userGisuId = "3"
+        editor.selectedCategory = .central
+        editor.subCategorySelection.selectedParts = [.mobileProductEngineer]
+        await editor.createNewNotice()
+
+        #expect(useCase.createCount == 1)
+        #expect(useCase.targetInfo?.gisuId == "3")
+        #expect(useCase.targetInfo?.parts == [.mobileProductEngineer])
+        #expect(editor.subCategorySelection.selectedParts == [.mobileProductEngineer])
+        #expect(editor.title == "title" && editor.content == "body")
+        #expect(editor.pendingCreatedNotice == nil)
     }
 
     @Test func partiallyCreatedNoticeAlsoInvalidatesPersistentList() async {

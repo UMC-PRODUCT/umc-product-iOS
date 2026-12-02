@@ -146,7 +146,7 @@ public struct MemberProfileExternalLinksDTO: Codable {
 // MARK: - MemberProfileRoleDTO
 
 /// 프로필 응답의 `roles[]` 항목 DTO (운영진 역할 정보).
-public struct MemberProfileRoleDTO: Codable {
+public struct MemberProfileRoleDTO: Codable, Equatable, Sendable {
 
     // MARK: - Property
 

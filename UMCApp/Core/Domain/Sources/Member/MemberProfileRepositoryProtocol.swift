@@ -42,3 +42,8 @@ extension MemberProfileRepositoryProtocol {
 
     public func invalidateCache() async {}
 }
+
+/// 활성 기수 운영진 직책. 구서버에서 필드가 없을 경우 nil을 반환합니다.
+public protocol ActiveMemberRolesRepository: Sendable {
+    func fetchActiveMemberRoles() async throws -> [ProfileRole]?
+}

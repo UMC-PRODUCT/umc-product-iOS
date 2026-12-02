@@ -180,6 +180,8 @@ public final class CommunityThreadRoomViewModel {
     @ObservationIgnored private var nextBefore: String?
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var reloadRequested = false
+    @ObservationIgnored private var isReconciling = false
+    @ObservationIgnored private var isConfirmingMembership = false
     /// clientMessageId → 타임아웃 감시 태스크. 응답이 오면 취소한다.
     @ObservationIgnored private var pendingTimeouts: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var acknowledgedMessageIds: [String: String] = [:]
@@ -187,6 +189,12 @@ public final class CommunityThreadRoomViewModel {
     @ObservationIgnored private var lastSentWatermark: String?
     @ObservationIgnored private var cooldownTask: Task<Void, Never>?
     @ObservationIgnored private var membershipCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingMembershipRefresh: MembershipRefresh?
+
+    private enum MembershipRefresh {
+        case header
+        case backfill
+    }
 
     // MARK: - Init
 
@@ -232,7 +240,7 @@ public final class CommunityThreadRoomViewModel {
     /// 서버는 열람을 전체 공개로 열고 쓰기만 ACTIVE 멤버에게 남겼다 (#1432, 서버 계약 §7). 비참여자가
     /// 보낸 쓰기는 거절만 돌아오므로 여기서 먼저 끊는다. 헤더를 받기 전에는 참여 여부를 몰라 닫아 둔다.
     public var canWrite: Bool {
-        header.value?.isJoined == true
+        header.value?.isJoined == true && !didLeave && ejectionNotice == nil
     }
 
     /// 전송 버튼 활성 조건 = 참여 중 + 공백·길이 검증 통과 + 쿨다운 아님. 상한을 넘긴 입력은 서버까지
@@ -298,7 +306,10 @@ public final class CommunityThreadRoomViewModel {
             return
         }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            startPendingMembershipRefresh()
+        }
         repeat {
             reloadRequested = false
             await loadLatestMessages()
@@ -613,7 +624,9 @@ public final class CommunityThreadRoomViewModel {
 
         switch event {
         case .messageCreated(_, let message, let clientMessageId):
-            insertOrReplace(message, clientMessageId: clientMessageId)
+            // 이미 조회한 메시지는 뒤늦은 생성 이벤트보다 병합된 상태가 최신이다.
+            let current = storedMessages.first { $0.id == message.id }
+            insertOrReplace(current ?? message, clientMessageId: clientMessageId)
 
         case .messageUpdated(_, let message), .messageDeleted(_, let message):
             guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
@@ -637,8 +650,7 @@ public final class CommunityThreadRoomViewModel {
             // 나간 게 나라면 다른 기기·웹에서 벌어진 일이다. 나가도 열람은 되므로 방을 닫지 않고
             // 헤더를 다시 받아 읽기 전용으로 바꾼다 (#1432). 직접 나간 뒤라면 화면이 이미 접히는 중이다.
             guard isMe(memberId), !didLeave else { return }
-            membershipCheckTask?.cancel()
-            membershipCheckTask = Task { [weak self] in await self?.confirmMembership() }
+            requestMembershipRefresh(.header)
 
         case .memberKicked(_, _, let memberCount):
             // 서버가 이벤트마다 ACTIVE 수신자를 재계산해 유저 단위로 팬아웃한다(스펙 :108).
@@ -647,8 +659,7 @@ public final class CommunityThreadRoomViewModel {
             // 내가 나가야 하는지는 REST 로 확정한다 (스펙 :126 종료성 이벤트 규칙).
             // memberId 비교로 갈아타지 않는다 — 재조회는 스레드 삭제·권한 변경까지 함께 확정한다.
             updateMemberCount(memberCount)
-            membershipCheckTask?.cancel()
-            membershipCheckTask = Task { [weak self] in await self?.confirmMembership() }
+            requestMembershipRefresh(.header)
 
         case .threadDeleted:
             // 삭제는 수신자 전원에게 같은 의미다 — 팬아웃 모호성이 없다.
@@ -658,8 +669,7 @@ public final class CommunityThreadRoomViewModel {
             // 읽기 전용으로 보던 방에 초대됐다. 헤더를 다시 받아 쓰기를 열고, 실시간이 없던 동안의
             // 공백도 함께 메운다. 이미 참여 중이면 할 일이 없다.
             guard !canWrite else { return }
-            membershipCheckTask?.cancel()
-            membershipCheckTask = Task { [weak self] in await self?.backfill() }
+            requestMembershipRefresh(.backfill)
 
         case .commandAcknowledged(_, let commandId, let messageId, let clientMessageId, _):
             settleEdit(commandId: commandId)
@@ -800,26 +810,89 @@ public final class CommunityThreadRoomViewModel {
         }
     }
 
-    /// 공백 메우기. 헤더와 최신 페이지를 다시 읽어 모르는 메시지만 붙인다.
-    ///
-    /// 재연결 직후에 돌고, 실시간을 받지 못하는 비참여자의 새로고침 버튼도 이 경로를 쓴다 —
-    /// 서버 계약이 비참여자에게 "history 로 다시 조회" 를 안내한다 (#1432).
-    public func backfill() async {
-        // 강퇴·스레드 삭제는 종료성 이벤트라 브로커가 재생하지 않는다. 끊긴 사이에 일어났다면
-        // 여기서 확정하지 않는 한 영원히 모른 채 이미 쫓겨난 방에 남는다 (스펙 §6.5).
-        try? await blockState.refresh { try await useCase.fetchBlockedMemberIds() }
-        await confirmMembership()
-        guard ejectionNotice == nil else { return }
-
-        // 재연결은 사용자가 시작한 동작이 아니다. 실패해도 Alert 을 띄우지 않는다 —
-        // 지하철에서 재연결이 세 번 튀면 흐름 중단형 Alert 이 세 번 뜬다 (스펙 §7).
-        guard let page = try? await useCase.loadMessages(threadId: threadId, before: nil) else {
-            return
+    /// 활성 채팅방에서 이벤트가 유실되어도 30초 단위로 최신 상태를 확인한다.
+    func reconcileVisibleRoom(every interval: Duration = .seconds(30)) async {
+        while canReconcile {
+            do {
+                try await Task.sleep(for: interval)
+            } catch {
+                return
+            }
+            await reconcileLatest()
         }
-        // `GET /messages` 응답에는 `clientMessageId` 가 없어(스펙 3.4) 실제로는 messageId
-        // 비교로만 걸러진다. 에코 전에 끊기면 내 낙관적 버블이 중복으로 남는 한계가 있다.
-        for message in page.messages.reversed() {
-            insertOrReplace(message, clientMessageId: message.clientMessageId)
+    }
+
+    /// 재연결·수동 새로고침에서는 차단 상태도 다시 확인한다.
+    public func backfill() async {
+        await reconcileLatest(refreshBlocks: true)
+    }
+
+    private var canReconcile: Bool {
+        !Task.isCancelled && !didLeave && !shouldDismiss && ejectionNotice == nil
+    }
+
+    private func requestMembershipRefresh(_ refresh: MembershipRefresh) {
+        // 초대는 헤더와 함께 참여 전 누락된 메시지도 확인해야 한다.
+        if pendingMembershipRefresh != .backfill {
+            pendingMembershipRefresh = refresh
+        }
+        startPendingMembershipRefresh()
+    }
+
+    private func startPendingMembershipRefresh() {
+        guard membershipCheckTask == nil, pendingMembershipRefresh != nil else { return }
+        membershipCheckTask = Task { [weak self] in
+            guard let self else { return }
+            defer { membershipCheckTask = nil }
+
+            // 이미 조회 중이면 요청을 남겨 두고 그 조회가 끝날 때 이어서 확인한다.
+            while let refresh = pendingMembershipRefresh, canReconcile, !isLoading,
+                  !isConfirmingMembership, refresh != .backfill || !isReconciling {
+                pendingMembershipRefresh = nil
+                switch refresh {
+                case .header: await confirmMembership()
+                case .backfill: await backfill()
+                }
+            }
+        }
+    }
+
+    private func reconcileLatest(refreshBlocks: Bool = false) async {
+        guard canReconcile, !isLoading, !isReconciling, !isConfirmingMembership else { return }
+        isReconciling = true
+        defer {
+            isReconciling = false
+            startPendingMembershipRefresh()
+        }
+
+        if refreshBlocks {
+            try? await blockState.refresh { try await useCase.fetchBlockedMemberIds() }
+        }
+        guard canReconcile, !isLoading else { return }
+        await confirmMembership()
+        guard canReconcile, !isLoading else { return }
+
+        let before = storedMessages
+        do {
+            // shortcut: 최신 페이지 한 장만 맞춘다. 페이지 밖 수정 이력은 서버 증분 조회가 생기면 복구한다.
+            let page = try await useCase.loadMessages(threadId: threadId, before: nil)
+            guard canReconcile, !isLoading else { return }
+            for message in page.messages.reversed() {
+                // 요청 대기 중 실시간 반영 또는 낙관적 수정으로 바뀐 메시지는 다음 조회에서 맞춘다.
+                let previous = before.first { $0.id == message.id }
+                let current = storedMessages.first { $0.id == message.id }
+                guard current == previous,
+                      !pendingEdits.values.contains(where: { $0.messageId == message.id }) else {
+                    continue
+                }
+                let acknowledgedID = acknowledgedMessageIds.first { $0.value == message.id }?.key
+                insertOrReplace(
+                    message, clientMessageId: message.clientMessageId ?? acknowledgedID
+                )
+            }
+        } catch {
+            guard canReconcile, let ejection = Self.ejection(for: error) else { return }
+            eject(ejection)
         }
     }
 
@@ -829,11 +902,22 @@ public final class CommunityThreadRoomViewModel {
     /// 전송 실패만 "아직 모른다" 로 취급한다 — 네트워크가 한 번 튄 걸로 방을 닫으면 안 되지만,
     /// 인가 거절까지 뭉개면 정작 강퇴당했을 때 확정 경로가 통째로 사라진다.
     private func confirmMembership() async {
+        guard canReconcile, !isConfirmingMembership else { return }
+        isConfirmingMembership = true
+        defer {
+            isConfirmingMembership = false
+            startPendingMembershipRefresh()
+        }
+        let previous = header
         do {
             let thread = try await useCase.loadThread(threadId: threadId)
-            header = .loaded(thread)
+            guard canReconcile, pendingMembershipRefresh == nil else { return }
+            if header == previous || header.value?.isJoined != thread.isJoined {
+                header = .loaded(thread)
+            }
         } catch {
-            guard let ejection = Self.ejection(for: error) else { return }
+            guard canReconcile, pendingMembershipRefresh == nil,
+                  let ejection = Self.ejection(for: error) else { return }
             eject(ejection)
         }
     }
@@ -1048,7 +1132,12 @@ public final class CommunityThreadRoomViewModel {
             return
         }
 
-        messages.append(message.with(deliveryState: .sent))
+        let index = storedMessages.firstIndex {
+            $0.createdAt > message.createdAt
+                || ($0.createdAt == message.createdAt
+                    && $0.id.compare(message.id, options: .numeric) == .orderedDescending)
+        } ?? storedMessages.endIndex
+        storedMessages.insert(message.with(deliveryState: .sent), at: index)
         countUnseen(message)
     }
 

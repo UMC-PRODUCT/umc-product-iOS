@@ -7,7 +7,10 @@
 
 import ActivityPresentation
 import CoreDI
+import CoreDomain
+import CoreNetwork
 import CoreRouting
+import HomeDomain
 import HomePresentation
 import NoticePresentation
 import SwiftUI
@@ -24,6 +27,7 @@ struct NavigationRoutingView: View {
     @Environment(\.di) private var di
     @Environment(ErrorHandler.self) private var errorHandler
     @Environment(PathStore.self) private var pathStore
+    @Environment(DeepLinkStore.self) private var deepLinkStore
     private let destination: NavigationDestination
     /// 라우팅된 화면이 다시 push를 요청할 때 호출하는 콜백. 진입 탭의 path에 append된다.
     private let push: (NavigationDestination) -> Void
@@ -54,7 +58,13 @@ private extension NavigationRoutingView {
     func homeView(_ route: NavigationDestination.Home) -> some View {
         switch route {
         case .alarmHistory:
-            NoticeAlarmView()
+            NoticeAlarmView(
+                useCase: di.resolve(FetchNotificationArchiveUseCase.self),
+                session: di.resolve(UserSessionManager.self),
+                serverURL: { NetworkConfig.baseURL },
+                supportsDeepLink: { AppDeepLink.parse($0) != nil },
+                openDeepLink: { deepLinkStore.receive($0) }
+            )
         case .registrationSchedule:
             ScheduleRegistrationView(container: di)
         case .scheduleDetail(let scheduleId):

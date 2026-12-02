@@ -30,17 +30,6 @@ struct StudyGroupDetailDTO: Codable, Sendable, Equatable {
     let mentors: [StudyGroupChallengerDTO]
     let members: [StudyGroupChallengerDTO]
 
-    // MARK: - Computed Property
-
-    /// 그룹에 속한 모든 멤버(파트장 + 스터디원)의 `memberId` — 빈 값은 제외한다.
-    ///
-    /// 서버가 주지 않는 `challengerId`·`nickname` 을 멤버 프로필로 보강할 때 조회 대상 목록으로 쓴다.
-    var allMemberIDs: [String] {
-        (mentors + members)
-            .map(\.memberId)
-            .filter { !$0.isEmpty }
-    }
-
     // MARK: - CodingKeys
 
     private enum CodingKeys: String, CodingKey {
@@ -96,6 +85,8 @@ struct StudyGroupChallengerDTO: Codable, Sendable, Equatable {
     // MARK: - Property
 
     let memberId: String
+    let challengerId: String?
+    let nickname: String?
     let memberName: String
     let schoolId: String
     let schoolName: String
@@ -103,7 +94,7 @@ struct StudyGroupChallengerDTO: Codable, Sendable, Equatable {
     /// 베스트 워크북 표시 점수.
     ///
     /// - Note: 서버가 **아직 내려주지 않는 필드**라 실제 응답에서는 항상 `nil` 이며,
-    ///   ``StudyGroupDetailDTO/toDomain(defaultGroupName:supplementsByMemberID:)`` 이 `0` 으로
+    ///   ``StudyGroupDetailDTO/toDomain(defaultGroupName:)`` 이 `0` 으로
     ///   폴백한다. 서버가 멤버별 값을 응답에 포함하면 코드 변경 없이 그대로 반영되도록 자리를
     ///   유지한다.
     let bestWorkbookPoint: Int?
@@ -112,6 +103,8 @@ struct StudyGroupChallengerDTO: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case memberId
+        case challengerId
+        case nickname
         case memberName
         case schoolId
         case schoolName
@@ -124,6 +117,8 @@ struct StudyGroupChallengerDTO: Codable, Sendable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         memberId = container.decodeFlexibleStringOrNil(forKey: .memberId) ?? ""
+        challengerId = container.decodeFlexibleStringOrNil(forKey: .challengerId)
+        nickname = try container.decodeIfPresent(String.self, forKey: .nickname)
         memberName = try container.decodeIfPresent(String.self, forKey: .memberName) ?? ""
         schoolId = container.decodeFlexibleStringOrNil(forKey: .schoolId) ?? ""
         schoolName = try container.decodeIfPresent(String.self, forKey: .schoolName) ?? ""
@@ -136,6 +131,8 @@ struct StudyGroupChallengerDTO: Codable, Sendable, Equatable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(memberId, forKey: .memberId)
+        try container.encodeIfPresent(challengerId, forKey: .challengerId)
+        try container.encodeIfPresent(nickname, forKey: .nickname)
         try container.encode(memberName, forKey: .memberName)
         try container.encode(schoolId, forKey: .schoolId)
         try container.encode(schoolName, forKey: .schoolName)
@@ -144,65 +141,16 @@ struct StudyGroupChallengerDTO: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - StudyGroupMemberSupplement
-
-/// 스터디 그룹 응답에 없는 멤버 정보를 멤버 프로필에서 보강한 값.
-///
-/// 서버 `StudyGroupMemberResponse` 는 `challengerId` 와 `nickname` 을 주지 않으므로
-/// ``StudyRepository`` 가 `GET /api/v1/member/profile/{memberId}` 로 해석해 채운다.
-/// 해석에 실패한 멤버는 매핑에서 빠지고, 두 값 모두 `nil` 로 남는다.
-struct StudyGroupMemberSupplement: Sendable, Equatable {
-
-    // MARK: - Property
-
-    let challengerID: String?
-    let nickname: String?
-
-    // MARK: - Init
-
-    init(challengerID: String?, nickname: String?) {
-        self.challengerID = challengerID
-        self.nickname = nickname
-    }
-}
-
 // MARK: - toDomain
 
 extension StudyGroupDetailDTO {
 
-    /// DTO 를 도메인 모델 ``StudyGroupInfo`` 로 변환한다.
-    ///
-    /// - Note: `challengerID`·`nickname` 은 스터디 그룹 응답에 없어
-    ///   `supplementsByMemberID` 로만 채워진다. 보강 값이 없으면 두 필드는 `nil` 로 남는다.
-    ///   특히 `challengerID` 는 `memberId` 로 대체하지 않는다 — 챌린저와 멤버는 서로 다른
-    ///   식별자라 대체하면 잘못된 대상으로 서버를 호출하게 된다.
-    ///
-    /// - Parameters:
-    ///   - defaultGroupName: 그룹명이 비어 있을 때 대체할 이름
-    ///   - supplementsByMemberID: `memberId` → 멤버 프로필에서 해석한 보강 정보
-    /// - Returns: 변환된 ``StudyGroupInfo`` 도메인 모델
-    func toDomain(
-        defaultGroupName: String? = nil,
-        supplementsByMemberID: [String: StudyGroupMemberSupplement] = [:]
-    ) -> StudyGroupInfo {
+    func toDomain(defaultGroupName: String? = nil) -> StudyGroupInfo {
         let partType = UMCPartType(apiValue: studyPart) ?? .front(type: .ios)
         let parsedDate = StudyGroupDateParser.parse(createdAt) ?? Date()
 
-        let mentorItems = mentors.map { mentor in
-            makeMember(
-                from: mentor,
-                role: .leader,
-                supplement: supplementsByMemberID[mentor.memberId]
-            )
-        }
-
-        let memberItems = members.map { member in
-            makeMember(
-                from: member,
-                role: .member,
-                supplement: supplementsByMemberID[member.memberId]
-            )
-        }
+        let mentorItems = mentors.map { makeMember(from: $0, role: .leader) }
+        let memberItems = members.map { makeMember(from: $0, role: .member) }
 
         return StudyGroupInfo(
             serverID: studyGroupId,
@@ -218,23 +166,22 @@ extension StudyGroupDetailDTO {
 
     private func makeMember(
         from challenger: StudyGroupChallengerDTO,
-        role: StudyGroupMember.MemberRole,
-        supplement: StudyGroupMemberSupplement?
+        role: StudyGroupMember.MemberRole
     ) -> StudyGroupMember {
         StudyGroupMember(
             serverID: challenger.memberId,
-            challengerID: supplement?.challengerID,
+            challengerID: nonEmpty(challenger.challengerId),
             memberID: challenger.memberId.isEmpty ? nil : challenger.memberId,
             name: challenger.memberName,
-            nickname: supplement?.nickname,
+            nickname: nonEmpty(challenger.nickname),
             university: challenger.schoolName,
-            profileImageURL: normalizedURL(challenger.profileImageURL),
+            profileImageURL: nonEmpty(challenger.profileImageURL),
             role: role,
             bestWorkbookPoint: challenger.bestWorkbookPoint ?? 0
         )
     }
 
-    private func normalizedURL(_ value: String?) -> String? {
+    private func nonEmpty(_ value: String?) -> String? {
         guard let value, !value.isEmpty else { return nil }
         return value
     }

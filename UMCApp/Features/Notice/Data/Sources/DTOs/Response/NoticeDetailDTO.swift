@@ -20,6 +20,7 @@ public struct NoticeDetailDTO: Codable {
     public let title: String
     public let content: String
     public let shouldSendNotification: Bool?
+    public let shouldNotify: Bool?
     public let viewCount: String
     public let createdAt: String
     public let updatedAt: String?
@@ -44,6 +45,7 @@ public struct NoticeDetailDTO: Codable {
         case title
         case content
         case shouldSendNotification
+        case shouldNotify
         case viewCount
         case createdAt
         case updatedAt
@@ -73,6 +75,7 @@ public struct NoticeDetailDTO: Codable {
         title = container.decodeFlexibleStringOrEmpty(forKey: .title)
         content = container.decodeFlexibleStringOrEmpty(forKey: .content)
         shouldSendNotification = try? container.decode(Bool.self, forKey: .shouldSendNotification)
+        shouldNotify = try? container.decodeIfPresent(Bool.self, forKey: .shouldNotify)
         viewCount = try container.decodeFlexibleString(forKey: .viewCount)
         createdAt = container.decodeFlexibleStringOrEmpty(forKey: .createdAt)
         updatedAt = try? container.decodeIfPresent(String.self, forKey: .updatedAt)
@@ -99,6 +102,7 @@ public struct NoticeDetailDTO: Codable {
         try container.encode(title, forKey: .title)
         try container.encode(content, forKey: .content)
         try container.encodeIfPresent(shouldSendNotification, forKey: .shouldSendNotification)
+        try container.encodeIfPresent(shouldNotify, forKey: .shouldNotify)
         try container.encode(viewCount, forKey: .viewCount)
         try container.encode(createdAt, forKey: .createdAt)
         try container.encodeIfPresent(updatedAt, forKey: .updatedAt)
@@ -171,6 +175,8 @@ extension NoticeDetailDTO {
             scope: noticeScope,
             category: noticeCategory,
             isMustRead: isMustRead ?? false,
+            shouldNotify: shouldNotify,
+            noticeTab: targetInfo.targetNoticeTab,
             title: title,
             content: content,
             authorID: authorChallengerId ?? "0",

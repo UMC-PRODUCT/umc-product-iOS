@@ -34,8 +34,35 @@ extension NoticeEditorViewModel {
     /// 이미지 업로드 -> 공지 생성 -> 투표 첨부(선택) 순서로 진행됩니다.
     @MainActor
     public func createNewNotice() async {
-        guard !createState.isLoading else { return }
+        guard canSubmit, !createState.isLoading else { return }
+        let session = currentCreationSession
+        creationSession = session
+        let category = selectedCategory
+        let gisuId = resolvedGisuId
+        let profileGisuId = self.gisuId
+        let role = memberRole
+        let activeRoles = activeWriteRoles
+        let expanded = isExpandedWritePolicyEnabled
+        let storedRole = UserDefaults.standard.string(forKey: AppStorageKey.memberRole)
+        let targetInfo = buildTargetInfo()
+        let links = sanitizedLinksForRequest()
+        let title = self.title
+        let content = self.content
+        let shouldNotify = allowAlert
         createState = .loading
+
+        func validateContext() throws {
+            guard session == currentCreationSession,
+                  category == selectedCategory,
+                  gisuId == resolvedGisuId, profileGisuId == self.gisuId,
+                  role == memberRole, activeRoles == activeWriteRoles,
+                  expanded == isExpandedWritePolicyEnabled,
+                  storedRole == UserDefaults.standard.string(forKey: AppStorageKey.memberRole)
+            else {
+                throw DomainError.custom(message: "작성 권한 또는 기수가 변경됐어요. 대상을 다시 확인해주세요.")
+            }
+            try Task.checkCancellation()
+        }
 
         var didMutateNotice = false
         defer {
@@ -45,20 +72,24 @@ extension NoticeEditorViewModel {
         }
 
         do {
-            let imageIds = try await uploadPendingImagesIfNeeded()
-            let targetInfo = buildTargetInfo()
-            let links = sanitizedLinksForRequest()
+            let imageIds = try await uploadPendingImagesIfNeeded(validating: validateContext)
+            try validateContext()
 
             let notice: NoticeDetail
             if let pending = pendingCreatedNotice {
-                notice = try await noticeUseCase.updateNotice(
-                    noticeId: pending.id, title: title, content: content
-                )
+                if pending.title != title || pending.content != content {
+                    notice = try await noticeUseCase.updateNotice(
+                        noticeId: pending.id, title: title, content: content
+                    )
+                    pendingCreatedNotice = notice
+                } else {
+                    notice = pending
+                }
             } else {
                 notice = try await noticeUseCase.createNotice(
                     title: title,
                     content: content,
-                    shouldNotify: allowAlert,
+                    shouldNotify: shouldNotify,
                     targetInfo: targetInfo,
                     links: [],
                     imageIds: []
@@ -67,15 +98,23 @@ extension NoticeEditorViewModel {
             }
 
             didMutateNotice = true
+            try validateContext()
             if !links.isEmpty || !notice.links.isEmpty {
-                _ = try await noticeUseCase.updateLinks(noticeId: notice.id, links: links)
+                try await noticeUseCase.replaceNoticeLinks(noticeId: notice.id, links: links)
             }
+            try validateContext()
             if !imageIds.isEmpty || !notice.images.isEmpty {
-                _ = try await noticeUseCase.updateImages(noticeId: notice.id, imageIds: imageIds)
+                try await noticeUseCase.replaceNoticeImages(noticeId: notice.id, imageIds: imageIds)
             }
+            try validateContext()
             if shouldSendVoteRequest {
-                let latest = try await noticeUseCase.getDetailNotice(noticeId: notice.id)
-                if let vote = latest.vote {
+                let previousVote = if hasAttemptedVoteCreation {
+                    try await noticeUseCase.getDetailNotice(noticeId: notice.id).vote
+                } else {
+                    notice.vote
+                }
+                try validateContext()
+                if let vote = previousVote {
                     hasSavedVote = true
                     guard vote.question == voteFormData.title.trimmingCharacters(in: .whitespacesAndNewlines),
                           vote.options.map(\.title) == sanitizedVoteOptions(),
@@ -88,6 +127,7 @@ extension NoticeEditorViewModel {
                         throw DomainError.custom(message: "이미 게시된 투표는 수정할 수 없습니다.")
                     }
                 } else {
+                    hasAttemptedVoteCreation = true
                     _ = try await createVote(noticeId: notice.id)
                     hasSavedVote = true
                 }
@@ -95,7 +135,8 @@ extension NoticeEditorViewModel {
                 try await noticeUseCase.deleteVote(noticeId: notice.id)
             }
 
-            createState = .loaded(try await noticeUseCase.getDetailNotice(noticeId: notice.id))
+            try validateContext()
+            createState = .loaded(notice)
             resetForm()
         } catch let error as DomainError {
             createState = .failed(.domain(error))
@@ -117,9 +158,10 @@ extension NoticeEditorViewModel {
         if pendingCreatedNotice != nil {
             alertPrompt = AlertPrompt(
                 title: "공지 일부 저장됨",
-                message: "공지는 생성되었지만 저장을 완료하지 못했습니다. "
-                    + "대상과 알림 설정은 변경할 수 없습니다. 다시 저장하면 같은 공지에 이어서 반영합니다. "
-                    + (createState.error?.userMessage ?? ""),
+                message: creationSession == currentCreationSession
+                    ? "다시 저장하면 같은 공지에 이어서 반영합니다. "
+                        + (createState.error?.userMessage ?? "")
+                    : "게시 후 계정이 변경됐어요. 작성한 계정으로 공지를 확인해주세요.",
                 positiveBtnTitle: "확인"
             )
         }
@@ -250,29 +292,23 @@ extension NoticeEditorViewModel {
             return NoticeTargetInfo(
                 gisuId: "0",
                 chapterId: nil,
-                schoolId: selectedSchoolFromSheet,
+                schoolId: nil,
                 parts: nil,
-                noticeTab: nil
+                noticeTab: ManagementTeam.challenger.rawValue
             )
         case .central:
             return NoticeTargetInfo(
                 gisuId: String(currentGeneration),
-                chapterId: selectedSchoolFromSheet == nil ? selectedBranchId : nil,
-                schoolId: selectedSchoolFromSheet,
+                chapterId: visibleSubCategories.contains(.branch) && selectedSchoolFromSheet == nil
+                    ? selectedBranchId : nil,
+                schoolId: visibleSubCategories.contains(.school) ? selectedSchoolFromSheet : nil,
                 parts: selectedParts,
                 noticeTab: nil
             )
         case .branch:
-            let resolvedChapterId: String? = if memberRole?.canWriteChallengerChapterNotice == true,
-                                             selectedBranchId == nil,
-                                             let chapterId = userChapterId, (Int(chapterId) ?? 0) > 0 {
-                String(chapterId)
-            } else {
-                selectedBranchId
-            }
             return NoticeTargetInfo(
                 gisuId: String(currentGeneration),
-                chapterId: resolvedChapterId,
+                chapterId: challengerChapterID,
                 schoolId: nil,
                 parts: selectedParts,
                 noticeTab: nil
@@ -336,6 +372,8 @@ extension NoticeEditorViewModel {
     /// 에디터 폼 상태를 초기값으로 리셋합니다.
     public func resetForm() {
         pendingCreatedNotice = nil
+        creationSession = nil
+        hasAttemptedVoteCreation = false
         hasSavedVote = false
         title = ""
         content = ""
@@ -495,6 +533,13 @@ extension NoticeEditorViewModel {
     /// 저장 시점에만 파일 업로드 플로우를 실행하고 fileId 배열을 반환합니다.
     @MainActor
     public func uploadPendingImagesIfNeeded() async throws -> [String] {
+        try await uploadPendingImagesIfNeeded(validating: {})
+    }
+
+    @MainActor
+    private func uploadPendingImagesIfNeeded(validating validateContext: () throws -> Void)
+        async throws -> [String] {
+
         guard noticeImages.count <= Self.maximumImageCount else {
             throw DomainError.custom(message: "이미지는 최대 10장까지 첨부할 수 있습니다.")
         }
@@ -502,12 +547,15 @@ extension NoticeEditorViewModel {
             guard noticeImages[index].fileId == nil,
                   let imageData = noticeImages[index].imageData else { continue }
 
+            try validateContext()
             noticeImages[index].isLoading = true
             do {
-                noticeImages[index].fileId = try await noticeUseCase.uploadNoticeAttachmentImage(
+                let fileId = try await noticeUseCase.uploadNoticeAttachmentImage(
                     imageData: imageData,
                     fileName: noticeImages[index].uploadFileName
                 )
+                try validateContext()
+                noticeImages[index].fileId = fileId
                 noticeImages[index].isLoading = false
             } catch {
                 noticeImages[index].isLoading = false

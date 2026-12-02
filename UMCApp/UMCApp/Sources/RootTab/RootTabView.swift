@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import UIKit
 
 import ActivityDomain
 import ActivityPresentation
@@ -44,15 +43,7 @@ struct RootTabView: View {
 
     @State private var pathStore = PathStore()
     @State private var noticeLinkTask: Task<Void, Never>?
-    @State private var selectedNotice: NoticeDetail?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var noticeColumnVisibility: NavigationSplitViewVisibility = .all
-    @State private var noticeCompactColumn: NavigationSplitViewColumn = .sidebar
-    // iPhone은 공지 목록을 루트로 둔 단일 스택이라 상세에서 한 번의 뒤로 가기로 목록에 복귀한다.
-    // 접힌 분할 화면은 목록과 상세 사이에 빈 안내 화면을 끼워 넣는다 (#1683).
-    // 회전 중 스택 종류를 바꾸면 작성·편집 상태가 소실되므로 크기 클래스로 분기하지 않는다.
-    // 마이페이지(#1658)와 같은 임시 기준이다. 선택을 상세 열 루트로 두는 전환은 #1686.
-    private let usesSplitNavigation = UIDevice.current.userInterfaceIdiom != .phone
 
     /// 딥링크로 받은 명함 링크. 수신 모디파이어가 처리 후 비운다.
     @State private var pendingCardLink: CardLink?
@@ -168,13 +159,7 @@ struct RootTabView: View {
     @ViewBuilder
     private func tabRootView(_ tab: NavigationTab) -> some View {
         if tab == .notice {
-            if usesSplitNavigation {
-                noticeSplitView
-            } else {
-                tabNavigationStack(.notice) {
-                    tabContent(.notice)
-                }
-            }
+            noticeSplitView
         } else if tab == .community || tab == .mypage {
             tabContent(tab)
         } else {
@@ -186,30 +171,27 @@ struct RootTabView: View {
 
     /// 하나의 경로를 상세 열에 바인딩해 접기·펼치기 중에도 편집과 딥링크를 보존합니다.
     private var noticeSplitView: some View {
-        NavigationSplitView(
-            columnVisibility: $noticeColumnVisibility,
-            preferredCompactColumn: $noticeCompactColumn
-        ) {
+        TabSplitView(.notice) {
             tabContent(.notice)
-                .disabled(!Self.canSelectNotice(pathStore: pathStore, replacing: selectedNotice))
-                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
-        } detail: {
-            tabNavigationStack(.notice) {
-                ContentUnavailableView(
-                    "공지를 선택해 주세요",
-                    systemImage: "doc.text",
-                    description: Text("목록에서 공지를 선택하면 내용을 확인할 수 있어요.")
-                )
-                .navigationTitle("공지사항")
-                .umcDefaultBackground()
-            }
+                .disabled(!Self.canSelectNotice(pathStore: pathStore))
+        } detail: { root in
+            appDestinations(noticeDetail(root), tab: .notice)
         }
-        .navigationSplitViewStyle(.balanced)
-        .onChange(of: horizontalSizeClass) { _, sizeClass in
-            if sizeClass == .regular { noticeColumnVisibility = .all }
-        }
-        .onChange(of: pathStore.depth(of: .notice), initial: true) { _, depth in
-            noticeCompactColumn = depth == 0 ? .sidebar : .detail
+        .onAppear { trackTab(.notice) }
+    }
+
+    @ViewBuilder
+    private func noticeDetail(_ root: AnyHashable?) -> some View {
+        if let destination = root?.base as? NavigationDestination {
+            appRoute(destination, tab: .notice).id(destination)
+        } else {
+            ContentUnavailableView(
+                "공지를 선택해 주세요",
+                systemImage: "doc.text",
+                description: Text("목록에서 공지를 선택하면 내용을 확인할 수 있어요.")
+            )
+            .navigationTitle("공지사항")
+            .umcDefaultBackground()
         }
     }
 
@@ -219,12 +201,7 @@ struct RootTabView: View {
     ) -> some View {
         NavigationStack(path: pathBinding(for: tab)) {
             appDestinations(content(), tab: tab)
-                .onAppear {
-                    AppAnalytics.track("screen_view", parameters: [
-                        "screen_name": String(describing: tab),
-                        "screen_class": "RootTabView"
-                    ])
-                }
+                .onAppear { trackTab(tab) }
         }
     }
 
@@ -232,10 +209,8 @@ struct RootTabView: View {
     private func appDestinations<Content: View>(_ content: Content, tab: NavigationTab) -> some View {
         content
             .navigationDestination(for: NavigationDestination.self) { destination in
-                NavigationRoutingView(
-                    destination: destination,
-                    push: { pathStore.push($0, on: tab) }
-                )
+                appRoute(destination, tab: tab)
+                    .environment(\.closeDetailRoot, CloseDetailRootAction())
             }
             .navigationDestination(for: BusinessCardDestination.self) { destination in
                 BusinessCardRoutingView(destination: destination, container: di)
@@ -251,6 +226,41 @@ struct RootTabView: View {
                 BusinessCardDebugView(container: di)
             }
             #endif
+    }
+
+    private func appRoute(_ destination: NavigationDestination, tab: NavigationTab) -> some View {
+        NavigationRoutingView(destination: destination, push: { pathStore.push($0, on: tab) })
+    }
+
+    @ViewBuilder
+    private func appDetailRoot(_ fallback: AnyView, root: AnyHashable?, tab: NavigationTab)
+        -> some View {
+        if let destination = root?.base as? NavigationDestination {
+            appRoute(destination, tab: tab).id(destination)
+        } else if let destination = root?.base as? BusinessCardDestination {
+            BusinessCardRoutingView(destination: destination, container: di).id(destination)
+        } else if root?.base is StudyDestination {
+            MyStudyFeatureView()
+        } else if let destination = root?.base as? ProjectDestination {
+            ProjectRoutingView(destination: destination, container: di).id(destination)
+        } else {
+            #if DEBUG
+            if root?.base is BusinessCardDebugDestination {
+                BusinessCardDebugView(container: di)
+            } else {
+                fallback
+            }
+            #else
+            fallback
+            #endif
+        }
+    }
+
+    private func trackTab(_ tab: NavigationTab) {
+        AppAnalytics.track("screen_view", parameters: [
+            "screen_name": String(describing: tab),
+            "screen_class": "RootTabView"
+        ])
     }
 
     /// 탭별 루트 화면. 5개 탭 모두 실연결된 Feature 화면을 표시한다.
@@ -283,14 +293,10 @@ struct RootTabView: View {
             )
         case .notice:
             NoticeFeatureView(
-                isSidebar: usesSplitNavigation && horizontalSizeClass == .regular,
-                selectedNoticeID: pathStore.depth(of: .notice) > 0 ? selectedNotice?.id : nil,
+                isSidebar: horizontalSizeClass == .regular,
+                selectedNoticeID: Self.selectedNotice(pathStore: pathStore)?.id,
                 onNoticeSelected: { detailItem in
-                    guard Self.selectNotice(
-                        detailItem, pathStore: pathStore, replacing: selectedNotice
-                    ) else { return }
-                    selectedNotice = detailItem
-                    noticeCompactColumn = .detail
+                    Self.selectNotice(detailItem, pathStore: pathStore)
                 },
                 onStaffNoticeSelected: {
                     pathStore.push(NavigationDestination.notice(.staffNotice), on: .notice)
@@ -308,18 +314,12 @@ struct RootTabView: View {
                         on: .community
                     )
                 },
-                // 스택을 Feature 가 소유해 `tabNavigationStack` 을 거치지 않으므로,
-                // 스택 루트에서 직접 화면 이름을 남긴다 (#1674).
-                detailRoot: { root in
-                    appDestinations(root, tab: .community)
-                        .onAppear {
-                            AppAnalytics.track("screen_view", parameters: [
-                                "screen_name": String(describing: NavigationTab.community),
-                                "screen_class": "RootTabView"
-                            ])
-                        }
+                detailRoot: { fallback, root in
+                    appDestinations(appDetailRoot(fallback, root: root, tab: .community),
+                                    tab: .community)
                 }
             )
+            .onAppear { trackTab(.community) }
         case .mypage:
             MyPageFeatureView(
                 onOpenBusinessCard: { entry in
@@ -331,17 +331,12 @@ struct RootTabView: View {
                 onOpenProjects: {
                     pathStore.push(ProjectDestination.myProjects, on: .mypage)
                 },
-                // 커뮤니티와 같은 이유로 스택 루트에서 직접 남긴다 (#1674).
-                detailRoot: { overview in
-                    appDestinations(overview, tab: .mypage)
-                        .onAppear {
-                            AppAnalytics.track("screen_view", parameters: [
-                                "screen_name": String(describing: NavigationTab.mypage),
-                                "screen_class": "RootTabView"
-                            ])
-                        }
+                detailRoot: { fallback, root in
+                    appDestinations(appDetailRoot(fallback, root: root, tab: .mypage),
+                                    tab: .mypage)
                 }
             )
+            .onAppear { trackTab(.mypage) }
         }
     }
 
@@ -394,11 +389,10 @@ struct RootTabView: View {
             noticeLinkTask = Task {
                 do {
                     let useCase = di.resolve(NoticeUseCaseProtocol.self)
-                    selectedNotice = try await Self.openNoticeLink(
+                    try await Self.openNoticeLink(
                         pathStore: pathStore,
                         load: { try await useCase.getDetailNotice(noticeId: noticeId) }
                     )
-                    noticeCompactColumn = .detail
                 } catch {
                     guard !Task.isCancelled else { return }
                     errorHandler.handle(
@@ -410,24 +404,23 @@ struct RootTabView: View {
         }
     }
 
-    /// 알고 있는 단일 상세 경로만 교체합니다. 작성·편집·운영진 하위 경로는 보존합니다.
-    static func canSelectNotice(pathStore: PathStore, replacing notice: NoticeDetail?) -> Bool {
-        guard !pathStore.isAtRoot(.notice) else { return true }
-        guard let notice else { return false }
-        var detailPath = NavigationPath()
-        detailPath.append(NavigationDestination.notice(.detail(detailItem: notice)))
-        return pathStore[.notice] == detailPath
+    private static func selectedNotice(pathStore: PathStore) -> NoticeDetail? {
+        guard let destination = pathStore.detailRoot(of: .notice)?.base as? NavigationDestination,
+              case .notice(.detail(let notice)) = destination else { return nil }
+        return notice
+    }
+
+    /// 공지 상세는 바꿀 수 있지만 작성·편집·운영진 하위 경로는 보존한다.
+    static func canSelectNotice(pathStore: PathStore) -> Bool {
+        pathStore[.notice].isEmpty
+            && (pathStore.isAtRoot(.notice) || selectedNotice(pathStore: pathStore) != nil)
     }
 
     @discardableResult
-    static func selectNotice(
-        _ notice: NoticeDetail,
-        pathStore: PathStore,
-        replacing previousNotice: NoticeDetail? = nil
-    ) -> Bool {
-        guard canSelectNotice(pathStore: pathStore, replacing: previousNotice) else { return false }
-        pathStore[.notice] = NavigationPath()
-        pathStore.push(NavigationDestination.notice(.detail(detailItem: notice)), on: .notice)
+    static func selectNotice(_ notice: NoticeDetail, pathStore: PathStore) -> Bool {
+        guard canSelectNotice(pathStore: pathStore) else { return false }
+        pathStore.replaceDetailRoot(NavigationDestination.notice(.detail(detailItem: notice)),
+                                    on: .notice)
         return true
     }
 
@@ -439,8 +432,8 @@ struct RootTabView: View {
         let notice = try await load()
         try Task.checkCancellation()
         pathStore.selectedTab = .notice
-        pathStore[.notice] = NavigationPath()
-        pathStore.push(NavigationDestination.notice(.detail(detailItem: notice)), on: .notice)
+        pathStore.replaceDetailRoot(NavigationDestination.notice(.detail(detailItem: notice)),
+                                    on: .notice)
         return notice
     }
 
