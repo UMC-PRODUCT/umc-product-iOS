@@ -16,6 +16,9 @@ final class RichTextCoordinator: NSObject, UITextViewDelegate {
     var pendingScrollWork: DispatchWorkItem?
     /// 내부 커서 보정 중 selection delegate 재진입을 방지합니다.
     var isSuppressingSelectionSync = false
+    /// 인용 단락에 글자를 넣기 직전의 인용 속성입니다.
+    /// 한글 자판처럼 앞 글자를 바꿔치기하는 입력이 인용 표시를 잃으면 이 값으로 되살립니다.
+    var pendingBlockquoteEdit: PendingBlockquoteEdit?
 
     // MARK: - Initializer
 
@@ -52,6 +55,18 @@ final class RichTextCoordinator: NSObject, UITextViewDelegate {
             return false
         }
 
+        // 한 단락 안에 글자를 넣는 입력이면 인용 단락 속성을 기억해 두었다가
+        // textViewDidChange에서 되살립니다. 지우기·줄바꿈·여러 단락 교체는 대상이 아닙니다.
+        // 조합 중에는 이미 기억한 값을 지우지 않습니다.
+        let replacedText = (textView.textStorage.string as NSString).substring(with: range)
+        let isInsideParagraph = !text.isEmpty && !text.contains("\n")
+            && !replacedText.contains("\n")
+        let editContext = isInsideParagraph
+            ? blockquoteEditContext(in: textView, at: range.location)
+            : nil
+        if editContext != nil || textView.markedTextRange == nil {
+            pendingBlockquoteEdit = editContext
+        }
         return true
     }
 
@@ -59,6 +74,10 @@ final class RichTextCoordinator: NSObject, UITextViewDelegate {
         // italic 토글 후 첫 타이핑: _pendingItalicEnabled 플래그를 초기화합니다.
         // 이후부터는 storage 속성과 .editorItalic 커스텀 키로 상태를 추적합니다.
         parent.toolbarViewModel.clearPendingItalic()
+
+        // 한글 조합처럼 앞 글자를 바꿔치기하면 새 글자에서 인용 표시가 빠집니다.
+        // 아래 정리 단계가 인용을 해제하기 전에 같은 단락의 인용 속성을 되살립니다.
+        restoreBlockquoteAfterReplacementIfNeeded(in: textView)
 
         // 빈 인용구 활성화 시 삽입한 ZWS 플레이스홀더를 실제 콘텐츠 입력 후 정리합니다.
         // IME 조합 중에는 건드리지 않습니다.
