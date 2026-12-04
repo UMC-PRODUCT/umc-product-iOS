@@ -223,7 +223,7 @@ public struct NoticeVoteCard: View {
                         title: "수정 완료",
                         allowEmpty: true
                     ) {
-                        onUpdateVote(Array(selectedOptionIds))
+                        submitVoteEdit()
                     }
                 } else {
                     // 투표 완료 + 수정 가능: 투표 수정 버튼
@@ -303,6 +303,18 @@ public struct NoticeVoteCard: View {
     private func handleVotersTapped(_ option: VoteOption) {
         guard !vote.isAnonymous, (Int(option.voteCount) ?? 0) > 0 else { return }
         voterSheetOption = option
+    }
+
+    /// 선택이 기존 응답과 같으면 바꿀 내용이 없으므로 요청 없이 수정 모드만 닫는다.
+    /// 선택이 다르면 요청 후 다시 불러온 투표가 바뀌어 `onChange(of: vote)`에서 수정 모드가 끝난다.
+    private func submitVoteEdit() {
+        guard selectedOptionIds != Set(vote.userVotedOptionIds) else {
+            withAnimation(.default) {
+                isEditingVote = false
+            }
+            return
+        }
+        onUpdateVote(Array(selectedOptionIds))
     }
 }
 
