@@ -18,6 +18,9 @@ final class BlockquoteTextView: UITextView {
     /// `refreshBlockquoteBorders` 호출이 필요한 상태임을 나타냅니다.
     private var needsBlockquoteRefresh = false
 
+    /// 경계선을 마지막으로 확인한 레이아웃의 크기입니다. 크기가 바뀌면 줄바꿈도 달라질 수 있습니다.
+    private var lastLayoutSize: CGSize = .zero
+
     // MARK: - Initializer
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -32,8 +35,9 @@ final class BlockquoteTextView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if needsBlockquoteRefresh {
-            needsBlockquoteRefresh = false
+        let isResized = bounds.size != lastLayoutSize
+        lastLayoutSize = bounds.size
+        if needsBlockquoteRefresh || isResized {
             refreshBlockquoteBorders()
         }
     }

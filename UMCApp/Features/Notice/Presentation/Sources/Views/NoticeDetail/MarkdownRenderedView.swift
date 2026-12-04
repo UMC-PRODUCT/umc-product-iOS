@@ -100,17 +100,13 @@ private struct _MarkdownTextViewRepresentable: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: BlockquoteTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width else { return nil }
-        let inset = uiView.textContainerInset
-        let padding = uiView.textContainer.lineFragmentPadding
-        let containerWidth = max(0, width - inset.left - inset.right - padding * 2)
-        if abs(uiView.textContainer.size.width - containerWidth) > 0.5 {
-            uiView.textContainer.size = CGSize(width: containerWidth, height: .greatestFiniteMagnitude)
-        }
-        uiView.layoutManager.ensureLayout(for: uiView.textContainer)
-        let usedRect = uiView.layoutManager.usedRect(for: uiView.textContainer)
-        let height = ceil(usedRect.height + inset.top + inset.bottom)
-        return CGSize(width: width, height: max(height, 1))
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        // textContainer를 직접 바꿔 재면 안 됩니다. 첫 layoutManager 접근에서 TextKit 1로 전환되며
+        // 폭이 초기화되고, 이후에는 컨테이너 높이가 현재 프레임에 묶여 본문이 잘립니다.
+        let fittingSize = uiView.sizeThatFits(
+            CGSize(width: width, height: .greatestFiniteMagnitude)
+        )
+        return CGSize(width: width, height: max(ceil(fittingSize.height), 1))
     }
 
     final class Coordinator {

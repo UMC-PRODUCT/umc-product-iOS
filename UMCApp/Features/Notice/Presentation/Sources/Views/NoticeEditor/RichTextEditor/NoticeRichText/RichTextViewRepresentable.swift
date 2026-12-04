@@ -114,24 +114,15 @@ struct RichTextViewRepresentable: UIViewRepresentable {
         uiView: BlockquoteTextView,
         context: Context
     ) -> CGSize? {
-        guard let width = proposal.width else {
+        guard let width = proposal.width, width.isFinite, width > 0 else {
             return nil
         }
 
-        // textContainer 폭을 제안 폭에 맞춘 뒤 레이아웃을 확정합니다.
-        // 이전 프레임 폭이 남아있으면 줄바꿈 기준이 틀려 높이가 점프합니다.
-        let inset = uiView.textContainerInset
-        let padding = uiView.textContainer.lineFragmentPadding
-        let containerWidth = max(0, width - inset.left - inset.right - padding * 2)
-        if abs(uiView.textContainer.size.width - containerWidth) > 0.5 {
-            uiView.textContainer.size = CGSize(
-                width: containerWidth,
-                height: .greatestFiniteMagnitude
-            )
-        }
-        uiView.layoutManager.ensureLayout(for: uiView.textContainer)
-        let usedRect = uiView.layoutManager.usedRect(for: uiView.textContainer)
-        let height = ceil(usedRect.height + inset.top + inset.bottom)
-        return CGSize(width: width, height: max(height, uiView.minimumHeight))
+        // 제안 폭으로 따로 잰다. 화면에 붙은 textContainer를 직접 바꾸면 TextKit 1 전환 때 폭이
+        // 초기화되고 높이가 현재 프레임에 묶여, 입력 전까지 본문과 인용 막대가 잘린다(#1726).
+        let fittingSize = uiView.sizeThatFits(
+            CGSize(width: width, height: .greatestFiniteMagnitude)
+        )
+        return CGSize(width: width, height: max(ceil(fittingSize.height), uiView.minimumHeight))
     }
 }
