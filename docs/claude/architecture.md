@@ -141,11 +141,10 @@ let useCase = container.resolve(LoginUseCaseProtocol.self)
 - 넓은 창에서 목록·상세를 나란히 보여 주는 공지·커뮤니티·마이페이지는 `NavigationSplitView` 하나가 목록과 상세를 소유하고,
   상세 경로는 기존 `PathStore` 탭 경로를 그대로 쓴다. 창 크기가 바뀌어도 경로·ViewModel 을 다시 만들지 않으며,
   편집·작성 중인 경로를 목록 선택으로 덮어쓰지 않는다 — `UMCApp/Docs/iPhone-Duo-Adaptive-Layout.md`.
-- 단, **iPhone(`userInterfaceIdiom == .phone`, iPhone Duo 포함)에서는 세 탭 모두 목록을 루트로 둔 단일
-  `NavigationStack`** 을 쓴다(`usesSplitNavigation` — `RootTabView`·`CommunityFeatureView`·`MyPageFeatureView`).
-  접힌 분할 화면이 목록과 상세 사이에 상세 열 루트(빈 안내·프로필 개요)를 끼워 넣어 뒤로 가기가 두 번 필요했기
-  때문이다(#1658·#1683). 앱 destinations 가 `.iPhone` 뿐이라 분할 화면 경로는 지금 실행되지 않는다.
-  고른 항목을 상세 열 루트로 두는 구조로 되살리는 작업은 #1686.
+- 세 탭은 기기와 관계없이 `CoreRouting.TabSplitView` 를 쓴다(#1686). 고른 항목을 상세 열의 루트로 그리고,
+  그 안에서 연 화면만 상세 스택에 쌓으므로 좁은 창에서도 뒤로 가기 한 번에 목록으로 돌아간다(#1683).
+  목록이 `List(selection:)` 이 아니라서 SwiftUI 가 좁은 창의 열을 바꿔 주지 않는다. 선택이 생기면
+  `preferredCompactColumn` 을 상세로 바꾸고, 좁은 창에서 상세를 뒤로 닫으면 선택을 해제한다(#1729).
 
 ## Observation 패턴
 

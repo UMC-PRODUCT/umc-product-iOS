@@ -12,6 +12,8 @@ public struct TabSplitView<Sidebar: View, Detail: View>: View {
     @Environment(PathStore.self) private var pathStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var visibility: NavigationSplitViewVisibility = .all
+    /// 좁은 화면에서 보여 줄 열. 목록이 `List(selection:)`이 아니라서 SwiftUI가 대신 바꾸지 않는다.
+    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
 
     private let tab: NavigationTab
     private let sidebar: () -> Sidebar
@@ -28,28 +30,33 @@ public struct TabSplitView<Sidebar: View, Detail: View>: View {
     }
 
     public var body: some View {
-        NavigationSplitView(columnVisibility: $visibility) {
+        NavigationSplitView(
+            columnVisibility: $visibility,
+            preferredCompactColumn: $compactColumn
+        ) {
             sidebar()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
-                .navigationDestination(item: selection) { root in
-                    selectedDetail(root)
-                }
         } detail: {
-            detail(nil)
+            // 고른 항목을 상세 열의 루트로 둔다. 좁은 화면에서 뒤로 가면 안내 화면을 거치지 않는다.
+            if let root = pathStore.detailRoot(of: tab) {
+                selectedDetail(root)
+            } else {
+                detail(nil)
+            }
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of: sizeClass) { _, sizeClass in
             if sizeClass == .regular { visibility = .all }
         }
-    }
-
-    private var selection: Binding<AnyHashable?> {
-        Binding(
-            get: { pathStore.detailRoot(of: tab) },
-            set: { root in
-                if root == nil { pathStore.popToRoot(tab) }
+        .onChange(of: pathStore.detailRoot(of: tab), initial: true) { _, root in
+            compactColumn = root == nil ? .sidebar : .detail
+        }
+        .onChange(of: compactColumn) { _, column in
+            // 좁은 화면에서 상세를 뒤로 닫으면 선택도 해제한다.
+            if column == .sidebar, pathStore.detailRoot(of: tab) != nil {
+                pathStore.popToRoot(tab)
             }
-        )
+        }
     }
 
     private func selectedDetail(_ root: AnyHashable) -> some View {
