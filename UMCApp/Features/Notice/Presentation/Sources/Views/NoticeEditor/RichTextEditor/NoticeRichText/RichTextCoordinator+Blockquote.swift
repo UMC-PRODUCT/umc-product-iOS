@@ -194,6 +194,74 @@ extension RichTextCoordinator {
         return false
     }
 
+    // MARK: - Blockquote Replacement Restore
+
+    /// 입력 위치의 단락이 인용이면 그 인용 속성을 돌려줍니다.
+    ///
+    /// 단락에 글자가 있으면 단락 첫 글자로 판단합니다. 문서 끝 빈 단락만 글자가 없으므로
+    /// typingAttributes에서 읽습니다.
+    func blockquoteEditContext(
+        in textView: UITextView,
+        at location: Int
+    ) -> PendingBlockquoteEdit? {
+        let storage = textView.textStorage
+        let paragraphRange = (storage.string as NSString).paragraphRange(
+            for: NSRange(location: min(location, storage.length), length: 0)
+        )
+        let source = paragraphRange.location < storage.length
+            ? storage.attributes(at: paragraphRange.location, effectiveRange: nil)
+            : textView.typingAttributes
+        guard (source[.editorBlockquote] as? Bool) == true else { return nil }
+
+        let keys: [NSAttributedString.Key] = [
+            .editorBlockquote, .editorBlockquoteBorderColor, .editorBlockquoteBaseHeadIndent,
+            .editorBlockquoteBaseFirstLineHeadIndent, .paragraphStyle
+        ]
+        var attributes: [NSAttributedString.Key: Any] = [:]
+        for key in keys {
+            if let value = source[key] { attributes[key] = value }
+        }
+        return PendingBlockquoteEdit(
+            paragraphStart: paragraphRange.location,
+            attributes: attributes
+        )
+    }
+
+    /// 같은 인용 단락에서 인용 표시가 빠진 글자가 있으면 단락 전체에 다시 붙입니다.
+    ///
+    /// 줄바꿈으로 단락이 나뉘거나 백스페이스로 윗 단락과 합쳐지면 단락 시작이 달라지므로
+    /// 건드리지 않습니다.
+    func restoreBlockquoteAfterReplacementIfNeeded(in textView: UITextView) {
+        guard let pending = pendingBlockquoteEdit, textView.markedTextRange == nil else { return }
+        pendingBlockquoteEdit = nil
+
+        let storage = textView.textStorage
+        guard storage.length > 0 else { return }
+        let cursor = min(textView.selectedRange.location, storage.length)
+        let paragraphRange = (storage.string as NSString).paragraphRange(
+            for: NSRange(location: cursor, length: 0)
+        )
+        guard paragraphRange.location == pending.paragraphStart, paragraphRange.length > 0 else {
+            return
+        }
+
+        var isMissing = false
+        storage.enumerateAttribute(.editorBlockquote, in: paragraphRange) { value, _, stop in
+            if (value as? Bool) != true {
+                isMissing = true
+                stop.pointee = true
+            }
+        }
+        if isMissing {
+            storage.beginEditing()
+            storage.addAttributes(pending.attributes, range: paragraphRange)
+            storage.endEditing()
+        }
+        for (key, value) in pending.attributes {
+            textView.typingAttributes[key] = value
+        }
+    }
+
     // MARK: - Blockquote TypingAttributes Cleanup
 
     /// 백스페이스 등으로 텍스트가 모두 삭제되었거나
@@ -202,6 +270,8 @@ extension RichTextCoordinator {
     func cleanupBlockquoteTypingAttributesIfNeeded(
         in textView: UITextView
     ) {
+        // 조합 중인 글자는 아직 확정되지 않았으므로 인용 해제를 판단하지 않습니다.
+        guard textView.markedTextRange == nil else { return }
         let storage = textView.textStorage
         let blockquoteIndent = EditorConstants.blockquoteIndent
 
@@ -645,4 +715,12 @@ extension RichTextCoordinator {
         parent.toolbarViewModel.selectedRange = textView.selectedRange
         parent.toolbarViewModel.syncFormattingState()
     }
+}
+
+// MARK: - PendingBlockquoteEdit
+
+/// 인용 단락에 글자를 넣기 직전의 단락 시작 위치와 인용 속성.
+struct PendingBlockquoteEdit {
+    let paragraphStart: Int
+    let attributes: [NSAttributedString.Key: Any]
 }
