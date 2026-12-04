@@ -353,6 +353,9 @@ struct NoticeDetailContractTests {
     }
 }
 
+/// 테스트가 `@MainActor`에서 대역의 상태를 기다리며 읽으므로, 대역도 메인 액터에 묶어
+/// 비동기 메서드가 같은 상태를 백그라운드 스레드에서 쓰지 않게 한다.
+@MainActor
 private final class DelayedDetailUseCase: NoticeUseCaseProtocol {
     var readContinuation: CheckedContinuation<Void, Never>?
     var readCallCount = 0
