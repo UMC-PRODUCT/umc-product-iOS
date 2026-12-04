@@ -10,6 +10,7 @@ import CoreDI
 import CoreDesignSystem
 import CoreUIComponents
 import NoticeDomain
+import UMCFoundation
 
 /// 공지 상세에서 투표를 표시하는 카드 컴포넌트
 ///
@@ -27,6 +28,7 @@ public struct NoticeVoteCard: View {
     @State private var isVotingMode: Bool = false
     @State private var voterSheetOption: VoteOption?
     @State private var showAllVotersSheet: Bool = false
+    @State private var voteCancelPrompt: AlertPrompt?
     public let onVote: ([String]) -> Void
     public let onUpdateVote: ([String]) -> Void
 
@@ -73,6 +75,7 @@ public struct NoticeVoteCard: View {
             )
             .presentationDetents([.medium, .large])
         }
+        .alertPrompt(item: $voteCancelPrompt)
         .onChange(of: vote) {
             if isEditingVote {
                 isEditingVote = false
@@ -218,12 +221,16 @@ public struct NoticeVoteCard: View {
                         onVote(Array(selectedOptionIds))
                     }
                 } else if isEditingVote {
-                    // 수정 모드: 수정 완료 버튼 (빈 선택 허용 → 투표 해제)
+                    // 수정 모드: 수정 완료 버튼 (빈 선택이면 투표 취소를 확인한 뒤 전송)
                     voteSubmitButton(
                         title: "수정 완료",
                         allowEmpty: true
                     ) {
-                        submitVoteEdit()
+                        if selectedOptionIds.isEmpty {
+                            presentVoteCancelConfirmation()
+                        } else {
+                            submitVoteEdit()
+                        }
                     }
                 } else {
                     // 투표 완료 + 수정 가능: 투표 수정 버튼
@@ -284,6 +291,22 @@ public struct NoticeVoteCard: View {
 
     // MARK: - Function
 
+    /// 빈 선택으로 수정하면 서버가 기존 응답을 삭제(투표 취소)하므로 먼저 확인한다.
+    private func presentVoteCancelConfirmation() {
+        voteCancelPrompt = AlertPrompt(
+            title: "투표를 취소할까요?",
+            message: "선택한 항목이 없어 내 투표가 취소됩니다.",
+            positiveBtnTitle: "투표 취소",
+            positiveBtnAction: {
+                onUpdateVote([])
+            },
+            negativeBtnTitle: "돌아가기",
+            isPositiveBtnDestructive: true
+        )
+    }
+
+    /// 단일 선택도 고른 항목을 다시 누르면 해제한다. 수정 모드에서 투표를 취소하는 유일한 방법이라
+    /// 남겨 두고, 대신 선택이 빈 채로 수정 완료를 누르면 취소 확인을 거친다.
     private func toggleOption(_ optionId: String) {
         if vote.allowMultipleChoices {
             if selectedOptionIds.contains(optionId) {
