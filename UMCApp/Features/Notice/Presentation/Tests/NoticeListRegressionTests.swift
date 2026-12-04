@@ -206,7 +206,7 @@ struct NoticeListRegressionTests {
 
     @Test("교내 운영진이 중앙·교내 범위를 목록과 검색에 동일하게 적용한다",
           arguments: [ManagementTeam.schoolPresident, .schoolPartLeader, .schoolEtcAdmin])
-    func staffScopes(role: ManagementTeam) async {
+    func staffScopes(role: ManagementTeam) async throws {
         let useCase = ListUseCase()
         var requests = [(NoticeListRequest, String?)]()
         useCase.handler = { request, keyword in
@@ -222,12 +222,15 @@ struct NoticeListRegressionTests {
         if role == .schoolEtcAdmin {
             #expect(requests.allSatisfy { $0.0.noticeTab == "SCHOOL_PART_LEADER" })
         }
+        // 범위를 바꾸면 목록 재조회 요청이 백그라운드로 나가므로, 그 요청이 나간 뒤에 검색한다.
+        let requestCountBeforeScope = requests.count
         model.selectScope(.school)
-        await Task.yield()
+        while requests.count == requestCountBeforeScope { await Task.yield() }
         await model.searchNotices(keyword: "교내")
         #expect(requests.last?.0.schoolId == "5")
         #expect(requests.last?.1 == "교내")
-        await model.loadNextPageIfNeeded(currentItem: model.noticeItems.value!.last!)
+        let lastItem = try #require(model.noticeItems.value?.last)
+        await model.loadNextPageIfNeeded(currentItem: lastItem)
         #expect(requests.last?.0.page == 1)
         #expect(requests.last?.0.schoolId == "5")
         #expect(requests.last?.1 == "교내")
@@ -267,8 +270,10 @@ struct NoticeListRegressionTests {
 
         model.selectRole("102")
         #expect(model.availableScopes == [.central, .school])
+        // 범위를 바꾸면 목록 재조회 요청이 백그라운드로 나가므로, 그 요청이 나간 뒤에 검색한다.
+        let requestCountBeforeScope = requests.count
         model.selectScope(.school)
-        await Task.yield()
+        while requests.count == requestCountBeforeScope { await Task.yield() }
         await model.searchNotices(keyword: "본교")
         #expect(requests.last?.0.challengerRoleId == "102")
         #expect(requests.last?.0.schoolId == "5")
