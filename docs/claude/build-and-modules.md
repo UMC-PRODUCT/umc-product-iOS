@@ -10,8 +10,8 @@
 프로젝트는 `AppProduct/`(레거시 xcodeproj)와 `UMCApp/`(Tuist 기반) **두 축**으로 관리됩니다.
 **모든 작업은 `UMCApp/`에서만** 합니다. `AppProduct/`는 `v2.2.0`에 동결돼 있고(핵심 규칙 #9), CI도
 UMCApp만 돕니다 — `.github/workflows/tuist-ci.yml`(`develop` push/PR, `macos-26`, `UMCApp/Makefile` 사용).
-3.0.0 이후 릴리즈는 전부 `UMCApp/`에서 빌드했다. 최신 App Store 배포 브랜치는 `release/5.3.0/125`이고,
-릴리즈 태그는 `v4.0.0`까지 달려 있다(5.x 는 아직 태그 없음).
+3.0.0 이후 릴리즈는 전부 `UMCApp/`에서 빌드했다. 최신 App Store 배포 브랜치는 `release/6.1.0/132`이고,
+릴리즈 태그는 `v4.0.0`까지 달려 있다(5.0.0 이후는 아직 태그 없음).
 
 ### AppProduct (xcodeproj) — 열람 전용
 
@@ -129,7 +129,7 @@ UMCApp/
 │   ├── Domain/                    # CoreDomain — 공용 도메인 모델·UserSessionManager (iOS+watchOS)
 │   ├── Network/                   # CoreNetwork — Aquila 전송 계층 + Moya Router, 소셜 로그인, KeychainTokenStore, STOMP
 │   ├── DI/                        # CoreDI — DIContainer · `\.di` Environment 키
-│   ├── Routing/                   # CoreRouting — PathStore(탭별 NavigationPath) · NavigationTab
+│   ├── Routing/                   # CoreRouting — PathStore(탭별 NavigationPath) · NavigationTab · TabSplitView(목록·상세 분할 탭) · ForegroundThreadStore
 │   ├── DesignSystem/              # 디자인 토큰, 색상, Typography, ButtonStyle
 │   ├── UIComponents/              # 공용 UI 컴포넌트 (Kingfisher) · 멤버 차단/신고 공통 UI (CoreDomain 의존)
 │   ├── Photo/                     # 사진 선택·처리 공통 기능

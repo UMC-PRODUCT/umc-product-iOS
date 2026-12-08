@@ -111,7 +111,7 @@ let useCase = container.resolve(LoginUseCaseProtocol.self)
 
 | 구성 | 모델 | 동기화 |
 |------|------|--------|
-| 동기화 구성 (기본 저장소) | `NoticeReadRecord` · `AITokenDailyUsageRecord` · `NoticeHistoryData` · `GenerationMappingRecord` · `ReceivedCardRecord` | CloudKit `iCloud.com.umc.product` |
+| 동기화 구성 (기본 저장소) | `NoticeReadRecord` · `AITokenDailyUsageRecord` · `NoticeHistoryData`(#1719 이후 저장하는 곳 없음 — 알림 보관함은 서버 알림 이력을 커서로 조회한다. 스키마에만 남아 있다) · `GenerationMappingRecord` · `ReceivedCardRecord` | CloudKit `iCloud.com.umc.product` |
 | 기기 전용 구성 (`DeviceOnly` 저장소) | `CardLinkPriorityRecord`(#1679 명함 링크 우선순위) | 없음 (`cloudKitDatabase: .none`) |
 
 - **새 `@Model` 은 기기 간 동기화가 꼭 필요할 때만 동기화 구성에 넣는다.** 동기화 구성에 넣으면 출시 전에
@@ -130,7 +130,7 @@ let useCase = container.resolve(LoginUseCaseProtocol.self)
 | 계층 | 타입 | 위치 | 역할 |
 |------|------|------|------|
 | 앱 생명주기 | `AppFlowViewModel` / `AppFlowState` | `UMCApp/UMCApp/Sources/AppFlow/` | bootstrap → login/signUp → pendingApproval(미승인 회원) → main 전역 상태머신. 하위 Feature 는 `AppFlow` 환경값(클로저 묶음)으로만 전환을 요청 — 구체 타입 의존 없음 |
-| 탭 경로 | `PathStore` · `NavigationTab` | `Core/Routing/Sources/` | 탭별 독립 `NavigationPath` 를 한 곳에서 보관. App 셸이 소유해 `.environment` 로 주입하고 각 탭 `NavigationStack(path:)` 바인딩 소스로 쓴다. 탭을 가로지르는 이동(`selectedTab` + push)의 진입점 |
+| 탭 경로 | `PathStore` · `NavigationTab` · `TabSplitView` | `Core/Routing/Sources/` | 탭별 독립 `NavigationPath` 를 한 곳에서 보관. App 셸이 소유해 `.environment` 로 주입하고 각 탭 `NavigationStack(path:)` 바인딩 소스로 쓴다. 탭을 가로지르는 이동(`selectedTab` + push)의 진입점. `TabSplitView` 는 공지·커뮤니티·마이페이지의 목록·상세 분할 틀(#1719, 아래 참고) |
 | Feature 목적지 | `{Feature}Destination` (`Activity`·`Community`·`Project`·`MyPage`·`BusinessCard`, Activity 스터디는 `StudyDestination`) | `{Feature}Presentation/Sources/Navigation/` | Feature 가 **자기 목적지 타입을 자기 모듈에** 두고, 루트 화면이 `.navigationDestination(for:)` 을 자기 탭 스택에 등록. 목적지 화면을 `public` 으로 열 필요 없음 |
 | 과도기 목적지 | `NavigationDestination` (Home/Notice) | `UMCApp/UMCApp/Sources/Navigation/` | 아직 App 에 남은 Home·Notice 목적지. Notice 화면은 콜백 클로저로 의도만 올리고 push 는 `RootTabView`/`NavigationRoutingView` 가 수행(#1027). Feature 로 옮기면 사라질 타입 |
 | 딥링크 | `AppDeepLink`(`message`·`card`·`attendance`) · `DeepLinkStore` | `UMCApp/UMCApp/Sources/Navigation/` | `umc://thread|notice/…`·`https://umc.it.kr/t/…`·푸시 → 탭 선택 + 경로 push |
@@ -285,3 +285,5 @@ App 타겟이 Firebase 초기화에 성공한 뒤 `AppAnalytics.configure(handle
 - 이벤트 이름·매개변수는 **고정된 분류값만** 쓴다. 사용자 식별자·본문·검색어·URL·위치 좌표·서버 오류 원문은 보내지 않는다.
 - 결과 이벤트는 서버가 확정한 시점에 한 번만 기록한다(중복 방지 조건은 회귀 테스트로 검증).
 - 명함 교환 흐름은 수집 대상에서 뺀다. 화면 조회는 자동 수집을 끄고(`FirebaseAutomaticScreenReportingEnabled: false`) 명시적으로 기록한다.
+- 탭 화면 조회(`screen_view`)는 `RootTabView.trackTab` 한 곳에서 남긴다. 스택 탭은 스택 루트가, 분할 탭(공지·커뮤니티·마이페이지)은
+  분할 화면이 나타날 때 부른다. 스택을 Feature 가 만드는 탭도 빠뜨리지 않는다(#1674).

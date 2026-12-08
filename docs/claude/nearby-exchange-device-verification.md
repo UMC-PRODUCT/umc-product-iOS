@@ -162,12 +162,12 @@ OAuth 등록이 전부 무효화된다, `UMCApp/Project.swift:17-19`).
 5. **스킴 실행 인자 `-bcHarness`** — 검증 하네스의 **유일한 진입 경로**다. Product → Scheme →
    Edit Scheme… → Run → Arguments Passed On Launch 에 `-bcHarness` 를 추가한다(stub 세션으로
    돌릴 거면 `UMCApp-Stub` 스킴에 넣는다 — 6번). 앱 시작 시 마이페이지 탭 위에 검증 화면이 push 된다
-   (`UMCApp/UMCApp/Sources/RootTab/RootTabView.swift:111-123`). 스킴도 generate 대상이므로
+   (`UMCApp/UMCApp/Sources/RootTab/RootTabView.swift:102-114`). 스킴도 generate 대상이므로
    `make generate` 후에는 인자가 사라졌는지 확인하고 다시 넣는다.
 6. **세션 모드** — DEBUG 빌드도 **기본값은 실서버**다(#1342). 로그인 없이 검증하려면
    `UMCApp-Stub` 스킴을 고르거나 실행 인자 `-stubSession` 을 넣는다(`build-and-modules.md` 「실행 스킴」).
    stub 세션은 **로그인 없이** 홈에 진입하고, 내 명함도 `StubMemberProfileRepository` 의 stub 프로필로
-   로드된다 (`UMCApp/UMCApp/Sources/Debug/StubSession/DIContainer+StubSession.swift:35-37`).
+   로드된다 (`UMCApp/UMCApp/Sources/Debug/StubSession/DIContainer+StubSession.swift:39-41`).
    교환 검증은 stub 세션으로 충분하다. 실서버 응답이 필요한 검증(QR 딥링크 조회)만 `-stubSession` 을
    빼거나, 켜 둔 채 실행 인자 `-realSession`·검증 도구의 토글로 실서버를 강제한다
    (`StubSessionMode.swift:19-44` — 전환은 앱 재시작 후 반영).
@@ -286,7 +286,7 @@ xcrun devicectl device copy from --device <id> \
 | 시크릿 검증 (Release 중단 / Debug 경고) | `UMCApp/Scripts/verify-secrets.sh:15-24` |
 | MPC transport (`serviceType`·초대 타이브레이크·핸드셰이크) | `UMCApp/Core/NearbyExchange/Sources/Transports/MPCTransport.swift:43`, `:404-419`, `:690-702` |
 | UWB 조율 (`isSupported`·대칭 조건·피어당 세션 1개) | `UMCApp/Core/NearbyExchange/Sources/Ranging/PeerRangingCoordinator.swift:37-59` |
-| 하네스 진입 (`-bcHarness`) | `UMCApp/UMCApp/Sources/RootTab/RootTabView.swift:111-123` |
+| 하네스 진입 (`-bcHarness`) | `UMCApp/UMCApp/Sources/RootTab/RootTabView.swift:102-114` |
 | transport 주입 (실기기 MPC / 시뮬레이터 Mock) | `UMCApp/UMCApp/Sources/DIContainer+BusinessCard.swift:25-35` |
 | 검증 화면 (명함 카드 → 「명함 교환」) | `UMCApp/UMCApp/Sources/Debug/BusinessCard/BusinessCardDebugView.swift` |
 | 전송 계층 선택 · 세션 시작 | `UMCApp/UMCApp/Sources/Debug/BusinessCard/DebugExchangeView.swift` |
