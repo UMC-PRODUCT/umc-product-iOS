@@ -19,8 +19,8 @@ TestFlight and App Store uploads for the same marketing version must use differe
 numbers. Start at 105. Use the next unused number across both branch families and check
 remote branches for reuse before pushing.
 
-As of 2026-11-15 the highest used build number is **125** (`release/5.3.0/125`, with
-external TestFlight `testflight/external/5.3.0/124`). The next deployment starts at **126**
+As of 2026-12-08 the highest used build number is **132** (`release/6.1.0/132`, with
+external TestFlight `testflight/external/6.1.0/131`). The next deployment starts at **133**
 unless the user designates other numbers. Confirm with
 `git ls-remote --heads origin 'release/*' 'testflight/*'` before pushing, because this note
 can lag behind remote branches. App Store Connect availability and Xcode Cloud settings

@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **목적**: 동아리 운영 도구 일원화 (디스코드/구글시트/노션 분산 문제 해결)
 - **주요 모듈**: 인증/온보딩, 홈 대시보드, 공지사항, 운영/학교 관리, 스터디/활동, 커뮤니티, 프로젝트 지원·심사, 명함 교환, 마이페이지, watchOS 앱, Live Activity
 - **구현 기능 예시**: The Ping, GPS 스마트 출석, STOMP 커뮤니티(사진 메시지 최대 4장·회원 프로필 보기·사용자 차단/신고 포함), 운영진 멤버·상벌점 관리, 프로젝트 목록·운영진 관리·지원(기간 내 수정)·지원자 심사, 명함 근거리 교환(이메일·링크 공개 여부와 링크 순서 설정 포함), Apple Intelligence 안내, 출석 Live Activity, 공개 입력 금지어 검증, iPhone Duo(창 크기 변경) 적응형 화면
-- **App Store 릴리즈**: 최신 배포 브랜치 `release/5.3.0/125`(5.3.0) — `UMCApp/`(Tuist) 빌드. 릴리즈 태그는 `v4.0.0`까지 달려 있다.
+- **App Store 릴리즈**: 최신 배포 브랜치 `release/6.1.0/132`(6.1.0) — `UMCApp/`(Tuist) 빌드. 릴리즈 태그는 `v4.0.0`까지 달려 있다.
   `develop`의 `MARKETING_VERSION`은 `UMCApp/Tuist/ProjectDescriptionHelpers/Settings+Recommended.swift`에서 관리하며 배포 뒤 동기화 PR로 올린다.
   3.0.0 이후 릴리즈는 전부 `UMCApp/`에서 나갔고, 레거시 `AppProduct/`는 마지막 릴리즈 2.2.0(태그 `v2.2.0`) 상태로 동결돼 있다.
 - **두 빌드 축**: `AppProduct/`(레거시 xcodeproj, **`v2.2.0`에 동결 — 수정 금지**) + `UMCApp/`(Tuist) — **모든 신규·유지보수·이식 작업은 `UMCApp/`에서만 수행** (핵심 규칙 #9 참조)
